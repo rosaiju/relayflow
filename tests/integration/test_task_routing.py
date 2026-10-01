@@ -132,3 +132,25 @@ def test_worker_with_plugin_module_runs_declared_task(
         worker.request_stop()
         thread.join(timeout=15)
     assert check_invariants(engine) == []
+
+
+def test_worker_task_types_restricts_claims(
+    engine: Engine, settings: Settings, plugin_loaded: None
+) -> None:
+    register_workflow(engine, PLUGIN_WORKFLOW)
+    builtin_run = submit_run(engine, workflow_name="test-chain", input={}).run_id
+    plugin_run = submit_run(engine, workflow_name="plugin-echo", input={"value": 1}).run_id
+    only_plugin = settings.model_copy(update={"worker_task_types": PLUGIN_TYPE})
+    worker, thread = _run_worker(only_plugin, engine)
+    try:
+        assert worker.task_types == [PLUGIN_TYPE]
+        wait_for(lambda: run_status(engine, plugin_run) == "succeeded", timeout=15)
+        assert task_states(engine, builtin_run)["a"] == "queued"
+    finally:
+        worker.request_stop()
+        thread.join(timeout=15)
+
+
+def test_worker_task_types_must_be_executable(settings: Settings, engine: Engine) -> None:
+    with pytest.raises(ValueError, match="no handler here"):
+        Worker(settings.model_copy(update={"worker_task_types": "nope.missing"}), engine)

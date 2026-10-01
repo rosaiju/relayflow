@@ -540,6 +540,9 @@ Two settings let an operator add a task type whose code lives outside this repos
   startup; importing a module registers its handlers with `@task_type`. A module that
   cannot be imported is a startup error. It is set only on the specialised worker, in
   an environment where that code is installed.
+* `RELAYFLOW_WORKER_TASK_TYPES` — optional; restricts what one worker claims to a subset
+  of the types it can execute (a startup error if it names a type without a handler).
+  Lets a specialised worker take only its own tasks.
 * `RELAYFLOW_DECLARED_TASK_TYPES` — comma-separated type names that definitions may use
   although this process has no handler for them. Set on the API (which never executes
   tasks and so needs only the name).
@@ -584,6 +587,7 @@ Error body: `{"detail": {"code": "...", "message": "..."}}`.
 | `RELAYFLOW_WORKER_NAME` | `worker` | prefix for worker id |
 | `RELAYFLOW_TASK_MODULES` | empty | extra handler modules to import (9.2) |
 | `RELAYFLOW_DECLARED_TASK_TYPES` | empty | type names accepted without a local handler (9.2) |
+| `RELAYFLOW_WORKER_TASK_TYPES` | empty | restrict this worker's claims to these types (9.2) |
 
 ## Changelog
 * 1.0 (2026-10-01) — initial agreed specification.
@@ -597,5 +601,6 @@ Error body: `{"detail": {"code": "...", "message": "..."}}`.
   took the "external" receiver down). No engine behaviour changed.
 * 1.3 (2026-10-01) — opt-in externally implemented task types (9.2): handler modules
   loaded from `RELAYFLOW_TASK_MODULES`, names accepted via
-  `RELAYFLOW_DECLARED_TASK_TYPES`, and workers claim only types they can execute (7.1).
+  `RELAYFLOW_DECLARED_TASK_TYPES`, workers claim only types they can execute (7.1),
+  optionally narrowed with `RELAYFLOW_WORKER_TASK_TYPES`.
   Defaults leave behaviour unchanged.

@@ -31,6 +31,8 @@ class Settings(BaseSettings):
     # Comma-separated. Empty (the default) means built-in task types only.
     task_modules: str = ""
     declared_task_types: str = ""
+    # Restricts which executable types this worker claims. Empty = all it can execute.
+    worker_task_types: str = ""
 
     @property
     def task_module_list(self) -> list[str]:
@@ -39,6 +41,10 @@ class Settings(BaseSettings):
     @property
     def declared_task_type_set(self) -> frozenset[str]:
         return frozenset(t.strip() for t in self.declared_task_types.split(",") if t.strip())
+
+    @property
+    def worker_task_type_set(self) -> frozenset[str]:
+        return frozenset(t.strip() for t in self.worker_task_types.split(",") if t.strip())
 
     @model_validator(mode="after")
     def _check_timings(self) -> Settings:

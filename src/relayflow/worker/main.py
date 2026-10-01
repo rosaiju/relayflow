@@ -91,7 +91,7 @@ class Worker:
         # Claim only what this process can run. A type declared for a specialised worker
         # (RELAYFLOW_DECLARED_TASK_TYPES) is left queued for that worker instead of being
         # claimed here and failed as unsupported.
-        self.task_types = sorted(executable_types())
+        self.task_types = sorted(_claimable_types(settings))
 
     # ------------------------------------------------------------------ lifecycle
 
@@ -455,6 +455,19 @@ class Worker:
         except DBAPIError:
             log.warning("could not mark worker stopped (database unavailable)")
         log.info("worker %s stopped", self.id)
+
+
+def _claimable_types(settings: Settings) -> frozenset[str]:
+    executable = executable_types()
+    wanted = settings.worker_task_type_set
+    if not wanted:
+        return executable
+    missing = wanted - executable
+    if missing:
+        raise ValueError(
+            f"RELAYFLOW_WORKER_TASK_TYPES names types with no handler here: {sorted(missing)}"
+        )
+    return wanted
 
 
 def install_signal_handlers(worker: Worker) -> None:
