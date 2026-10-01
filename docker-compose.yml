@@ -12,6 +12,9 @@ x-relayflow-env: &relayflow-env
   RELAYFLOW_SCHEDULER_INTERVAL_SECONDS: ${RELAYFLOW_SCHEDULER_INTERVAL_SECONDS:-1}
   RELAYFLOW_WORKER_CONCURRENCY: ${RELAYFLOW_WORKER_CONCURRENCY:-4}
   RELAYFLOW_ENABLE_FAULT_INJECTION: ${RELAYFLOW_ENABLE_FAULT_INJECTION:-0}
+  # Task types executed by a specialised worker outside this stack (e.g. the Academic
+  # Advisor integration). Empty by default: only built-in types are accepted.
+  RELAYFLOW_DECLARED_TASK_TYPES: ${RELAYFLOW_DECLARED_TASK_TYPES:-}
 
 services:
   postgres:

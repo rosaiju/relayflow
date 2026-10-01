@@ -16,7 +16,7 @@ import hashlib
 import json
 import random
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
@@ -491,8 +491,19 @@ def submit_run(
 # --------------------------------------------------------------------------- claim / heartbeat
 
 
-def claim_task(engine: Engine, *, worker_id: str, lease_seconds: float) -> ClaimedTask | None:
-    """T4: atomically claim one ready task (SKIP LOCKED) and create its attempt."""
+def claim_task(
+    engine: Engine,
+    *,
+    worker_id: str,
+    lease_seconds: float,
+    task_types: Collection[str] | None = None,
+) -> ClaimedTask | None:
+    """T4: atomically claim one ready task (SKIP LOCKED) and create its attempt.
+
+    `task_types` restricts the claim to types the caller can execute (spec 7.1);
+    None claims any type.
+    """
+    type_filter = "" if task_types is None else "AND t.task_type = ANY(:types) "
     with engine.begin() as conn:
         task = (
             conn.execute(
@@ -500,9 +511,11 @@ def claim_task(engine: Engine, *, worker_id: str, lease_seconds: float) -> Claim
                     "SELECT t.* FROM tasks t JOIN runs r ON r.id = t.run_id "
                     "WHERE t.status = 'queued' AND t.available_at <= now() "
                     "AND r.status = 'running' AND r.cancel_requested_at IS NULL "
+                    f"{type_filter}"
                     "ORDER BY t.available_at, t.created_at "
                     "LIMIT 1 FOR NO KEY UPDATE OF t SKIP LOCKED"
-                )
+                ),
+                {} if task_types is None else {"types": sorted(task_types)},
             )
             .mappings()
             .first()

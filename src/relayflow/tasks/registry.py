@@ -7,6 +7,7 @@ cooperative cancellation and timeouts, and the task's materialized input.
 
 from __future__ import annotations
 
+import importlib
 import threading
 import time
 from collections.abc import Callable
@@ -80,9 +81,33 @@ def task_type(name: str) -> Callable[[Handler], Handler]:
     return decorator
 
 
+_plugins_loaded = False
+
+
 def _load_builtin() -> None:
     # Importing the modules registers their handlers.
     from relayflow.tasks import demo, document, notify  # noqa: F401
+
+    _load_plugins()
+
+
+def _load_plugins() -> None:
+    """Import the operator-configured handler modules (RELAYFLOW_TASK_MODULES).
+
+    The list comes from this process's environment, never from a request, so the
+    "only registered code runs" rule still holds: a plugin is code the operator
+    installed into this worker's environment. A module that cannot be imported is a
+    configuration error and fails loudly rather than leaving a worker that silently
+    cannot run what it was started for.
+    """
+    global _plugins_loaded
+    if _plugins_loaded:
+        return
+    _plugins_loaded = True
+    from relayflow.config import get_settings
+
+    for module in get_settings().task_module_list:
+        importlib.import_module(module)
 
 
 def get_handler(name: str) -> Handler:
@@ -93,6 +118,16 @@ def get_handler(name: str) -> Handler:
         raise PermanentTaskError(f"unsupported task type {name!r}") from None
 
 
-def registered_types() -> frozenset[str]:
+def executable_types() -> frozenset[str]:
+    """Task types this process has a handler for. Workers claim only these."""
     _load_builtin()
     return frozenset(_REGISTRY)
+
+
+def registered_types() -> frozenset[str]:
+    """Task types a workflow definition may name: executable here, or declared
+    (RELAYFLOW_DECLARED_TASK_TYPES) as executed by a specialised worker elsewhere.
+    The API never executes tasks, so it needs only the names."""
+    from relayflow.config import get_settings
+
+    return executable_types() | get_settings().declared_task_type_set

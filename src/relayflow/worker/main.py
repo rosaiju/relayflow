@@ -44,6 +44,7 @@ from relayflow.tasks.registry import (
     TaskCancelled,
     TaskContext,
     TaskTimedOut,
+    executable_types,
     get_handler,
 )
 
@@ -87,6 +88,10 @@ class Worker:
         )
         # Local fail-safe margin: give up ownership a little before the database would.
         self._margin = min(settings.heartbeat_seconds, settings.lease_seconds * 0.25)
+        # Claim only what this process can run. A type declared for a specialised worker
+        # (RELAYFLOW_DECLARED_TASK_TYPES) is left queued for that worker instead of being
+        # claimed here and failed as unsupported.
+        self.task_types = sorted(executable_types())
 
     # ------------------------------------------------------------------ lifecycle
 
@@ -107,11 +112,12 @@ class Worker:
             ),
         )
         log.info(
-            "worker %s started (concurrency=%d lease=%.1fs heartbeat=%.1fs)",
+            "worker %s started (concurrency=%d lease=%.1fs heartbeat=%.1fs types=%s)",
             self.id,
             self.settings.worker_concurrency,
             self.settings.lease_seconds,
             self.settings.heartbeat_seconds,
+            ",".join(self.task_types),
         )
         self._heartbeat_thread.start()
         try:
@@ -154,7 +160,10 @@ class Worker:
             started = time.monotonic()
             try:
                 claimed = claim_task(
-                    self.engine, worker_id=self.id, lease_seconds=self.settings.lease_seconds
+                    self.engine,
+                    worker_id=self.id,
+                    lease_seconds=self.settings.lease_seconds,
+                    task_types=self.task_types,
                 )
             except DBAPIError as exc:
                 log.warning(

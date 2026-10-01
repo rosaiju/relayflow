@@ -28,6 +28,17 @@ class Settings(BaseSettings):
     notify_url: str = "http://127.0.0.1:8100"
     enable_fault_injection: bool = False
     db_pool_size: int = 10
+    # Comma-separated. Empty (the default) means built-in task types only.
+    task_modules: str = ""
+    declared_task_types: str = ""
+
+    @property
+    def task_module_list(self) -> list[str]:
+        return [m.strip() for m in self.task_modules.split(",") if m.strip()]
+
+    @property
+    def declared_task_type_set(self) -> frozenset[str]:
+        return frozenset(t.strip() for t in self.declared_task_types.split(",") if t.strip())
 
     @model_validator(mode="after")
     def _check_timings(self) -> Settings:

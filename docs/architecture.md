@@ -1,6 +1,6 @@
 # RelayFlow architecture and specification
 
-Version 1.2. This document is the agreed contract for the engine, the API, the
+Version 1.3. This document is the agreed contract for the engine, the API, the
 tests, and the dashboard. If code disagrees with this document, one of them is a
 bug; fix the code or amend this document deliberately (and note it in the
 changelog at the bottom).
@@ -428,6 +428,10 @@ A worker has `concurrency` slots (thread pool). The main loop claims a task only
 when a slot is free, so in-flight work per worker is bounded. When nothing is
 claimable it sleeps `poll_interval_seconds` (polling; no LISTEN/NOTIFY in v1).
 
+A worker claims only task types it has a handler for (`task_type = ANY(:types)` added
+to the claim in 6.3). With the default configuration every worker has every built-in
+handler, so this changes nothing; it matters only for declared types (section 9.2).
+
 ### 7.2 Timeouts
 Handlers receive a `TaskContext` with `deadline`, `cancelled()` and
 `check()` (raises `TaskCancelled`/`TaskTimedOut`). Python cannot safely kill a
@@ -528,6 +532,22 @@ body hash matches, it returns the **existing** record (200, `"duplicate": true`)
 if the hash differs, 409. `GET /notifications` lists records with their
 `delivery_count` (incremented on duplicates) for verification.
 
+### 9.2 Externally implemented task types (opt-in)
+Two settings let an operator add a task type whose code lives outside this repository
+(first user: the Academic Advisor transcript-extraction integration):
+
+* `RELAYFLOW_TASK_MODULES` — comma-separated modules imported by the registry at
+  startup; importing a module registers its handlers with `@task_type`. A module that
+  cannot be imported is a startup error. It is set only on the specialised worker, in
+  an environment where that code is installed.
+* `RELAYFLOW_DECLARED_TASK_TYPES` — comma-separated type names that definitions may use
+  although this process has no handler for them. Set on the API (which never executes
+  tasks and so needs only the name).
+
+Workers claim only executable types (7.1), so a declared task waits in `queued` until a
+worker with the handler is running; no other worker claims and fails it. Only operator
+configuration selects code: requests still cannot submit code or commands.
+
 ## 10. HTTP API (prefix `/api`)
 
 | method | path | success | errors |
@@ -562,6 +582,8 @@ Error body: `{"detail": {"code": "...", "message": "..."}}`.
 | `RELAYFLOW_NOTIFY_URL` | `http://127.0.0.1:8100` | mock service |
 | `RELAYFLOW_ENABLE_FAULT_INJECTION` | `0` | test/demo only |
 | `RELAYFLOW_WORKER_NAME` | `worker` | prefix for worker id |
+| `RELAYFLOW_TASK_MODULES` | empty | extra handler modules to import (9.2) |
+| `RELAYFLOW_DECLARED_TASK_TYPES` | empty | type names accepted without a local handler (9.2) |
 
 ## Changelog
 * 1.0 (2026-10-01) — initial agreed specification.
@@ -573,3 +595,7 @@ Error body: `{"detail": {"code": "...", "message": "..."}}`.
 * 1.2 (2026-10-01) — the mock notification service gets its own PostgreSQL server in
   Compose (it previously shared RelayFlow's server, so a RelayFlow database outage also
   took the "external" receiver down). No engine behaviour changed.
+* 1.3 (2026-10-01) — opt-in externally implemented task types (9.2): handler modules
+  loaded from `RELAYFLOW_TASK_MODULES`, names accepted via
+  `RELAYFLOW_DECLARED_TASK_TYPES`, and workers claim only types they can execute (7.1).
+  Defaults leave behaviour unchanged.
