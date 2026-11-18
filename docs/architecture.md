@@ -120,6 +120,8 @@ Rows are immutable: a trigger rejects `UPDATE`.
 | available_at | earliest time the task may be claimed (backoff); meaningful when `queued` |
 | current_attempt_id | the running attempt; CHECK: `(status = 'running') = (current_attempt_id IS NOT NULL)` |
 | last_error | latest error text |
+| resource | nullable; only a worker holding this resource may claim the task (7.1, 1.3) |
+| affinity_group | nullable; the task's `group` (e.g. a model); claims prefer the worker's last group (6.3, 1.3) |
 | created_at, updated_at, queued_at, finished_at | |
 
 ### attempts
@@ -141,8 +143,11 @@ deleted; manual retry keeps them.
 ### workers
 `id` (text, e.g. `worker-a:host:pid:uuid8`), `hostname`, `pid`, `concurrency`,
 `status` (`active`, `stopping`, `stopped`), `started_at`, `last_heartbeat_at`,
-`in_flight`. Health is derived: a worker is *stale* when
+`in_flight`, `resources` (text[], 1.3). Health is derived: a worker is *stale* when
 `now() - last_heartbeat_at > lease_seconds`.
+
+### bench_results, bench_scores (1.3)
+Benchmark results; see section 12.
 
 ### events
 Append-only audit log: `id`, `run_id`, `task_key` (nullable), `attempt_id`
@@ -162,21 +167,24 @@ describes. The dashboard uses it to show recovery evidence (e.g.
     {"key": "validate", "type": "doc.validate", "depends_on": [],
      "max_attempts": 3, "timeout_seconds": 30,
      "backoff_base_seconds": 1.0, "backoff_max_seconds": 30.0,
-     "params": {}}
+     "params": {}, "resource": "gpu0", "group": "model-a"}
   ]
 }
 ```
 
 Validation (rejects with HTTP 422 and a list of errors):
 * `name` matches `^[a-z0-9][a-z0-9-]{0,63}$`; `version` integer 1..10000.
-* 1..50 tasks; task keys unique and match `^[a-z][a-z0-9_]{0,39}$`.
+* 1..5000 tasks (1.3; was 50); task keys unique and match `^[a-z][a-z0-9_]{0,39}$`.
 * `type` must be a **registered task type** (section 9). No shell commands, no
   user-supplied code.
 * every `depends_on` entry names an existing task; no self-dependency; no
   duplicate entries.
 * the graph is **acyclic** (Kahn's algorithm; the error names a cycle).
-* `max_attempts` 1..10, `timeout_seconds` 1..600, `0 < backoff_base ≤
+* `max_attempts` 1..10, `timeout_seconds` 1..21600 (1.3; was 600), `0 < backoff_base ≤
   backoff_max ≤ 300`; `params` ≤ 4 KiB serialized.
+* optional `resource` matches `^[a-z0-9][a-z0-9._-]{0,39}$`; optional `group` is 1..100
+  characters (1.3). They are stored in the normalized spec only when set, so a v1.2
+  definition normalizes exactly as before.
 
 Definitions are versioned and immutable. Registering an existing
 `(name, version)` with an identical spec is a no-op (200); with a different spec
@@ -301,6 +309,16 @@ LIMIT 1 FOR UPDATE OF t SKIP LOCKED;
 `SKIP LOCKED` lets many workers claim concurrently without blocking or
 double-claiming; the partial unique index on running attempts is the backstop.
 
+**Resources and groups (1.3).** The claim adds
+`AND (t.resource IS NULL OR t.resource = ANY(:worker_resources))` and orders by
+`(t.affinity_group IS NOT DISTINCT FROM :last_group) DESC, t.available_at, t.created_at,
+t.task_key`, so a worker takes a ready task of the group it ran last (the loaded model)
+before anything else. With `group_hold_seconds > 0`, tasks of other groups (and untagged
+tasks) are not claimed while a task of the last group that this worker could claim becomes
+available within that many seconds (a retry in backoff), so the worker does not switch
+models and switch back. `task_key` is the final tie-break because tasks created in one
+transaction share `created_at`.
+
 ### 6.4 Heartbeat
 
 Every `heartbeat_seconds` the worker's heartbeat thread issues one statement for
@@ -330,7 +348,15 @@ scheduler has not yet expired it. The same thread updates `workers.last_heartbea
    descendants (T9); finalize the run (R2, R3, R5); write events.
 
 Completion stores the output and marks the task succeeded atomically, so a
-completed output is never lost and never half-written. Output must be a JSON object of
+completed output is never lost and never half-written.
+
+**Completion hook (1.3).** A handler may return `HandlerResult(output, on_complete)`.
+`on_complete(conn, run, task, attempt)` runs inside the completion transaction after
+ownership is verified and the task is marked succeeded, before children are promoted. A
+side record it writes (e.g. a benchmark result) therefore commits together with the
+success or not at all. If it raises, nothing is committed; an `IntegrityError` is reported
+as a non-retryable failure (a constraint violation is not an outage). Handlers never write
+engine state themselves; they may read it through `TaskContext.db`. Output must be a JSON object of
 at most 64 KiB; otherwise `complete_attempt` raises `ValidationFailed` without changing
 state, and the worker reports a **non-retryable** failure (T7) instead.
 
@@ -432,6 +458,18 @@ A worker claims only task types it has a handler for (`task_type = ANY(:types)` 
 to the claim in 6.3). With the default configuration every worker has every built-in
 handler, so this changes nothing; it matters only for declared types (section 9.2).
 
+**Exclusive resources (1.3).** `RELAYFLOW_WORKER_RESOURCES` names resources the worker
+holds, e.g. `gpu0` or `scoring`. At startup the worker takes a PostgreSQL session-level
+advisory lock per resource (`pg_try_advisory_lock(hashtextextended('relayflow-resource:'
+|| name, 0))`) on a dedicated connection that is **detached from the pool**, so closing it
+really ends the session. If any resource is already held the worker refuses to start
+(exit 3): two workers can never share a GPU. A killed worker's connection closes and
+PostgreSQL releases its locks. The heartbeat thread checks the lock connection; if it is
+lost (database restart) the worker stops claiming resource-tagged tasks until it holds the
+locks again. The worker's `concurrency` is therefore the limit of jobs at once on that
+resource. The worker remembers the group of the task it claimed last and passes it to the
+claim (6.3).
+
 ### 7.2 Timeouts
 Handlers receive a `TaskContext` with `deadline`, `cancelled()` and
 `check()` (raises `TaskCancelled`/`TaskTimedOut`). Python cannot safely kill a
@@ -466,6 +504,9 @@ task sends an idempotency key (section 9) and why the guarantee is
 at-least-once.
 
 ### 7.4 Graceful shutdown
+Task modules may register shutdown hooks (`register_shutdown_hook`); a gracefully stopping
+worker runs them after its in-flight work is released (1.3), e.g. to stop a model server.
+
 On SIGTERM/SIGINT: stop claiming; keep heartbeating while in-flight tasks finish,
 up to `shutdown_grace_seconds`; then set cancellation flags and release
 (`release_attempt`, T8) any attempt still owned, so it is re-queued immediately
@@ -489,6 +530,10 @@ or Ctrl+C in its console.
   retries.
 * Duplicate external effects are prevented **only** where the receiving service
   implements idempotency (the mock notification service does).
+* Benchmark results (section 12): at most one stored result per (run, model, item), enforced
+  by the primary key, written in the same transaction as the step's success. A generation
+  may still *execute* more than once (at-least-once); only one execution's result is
+  stored.
 * A `cancelled` run may contain `succeeded` tasks: work that finished before (or
   racing with) the cancel keeps its result. Cancellation never undoes effects.
 * Python has no equivalent of Go's race detector. Concurrency is verified with
@@ -509,6 +554,8 @@ Registered types (the only executable code):
 | `demo.sleep` | sleeps `run_input.seconds` if present, else `params.seconds`, else 0 (≤ 60), cooperatively; for tests/benchmarks |
 | `demo.noop` | returns immediately; for dispatch benchmarks |
 | `demo.fail` | always raises a retryable error; for tests |
+| `bench.generate` | one (model, item) generation; stores the raw output in `bench_results` (section 12) |
+| `bench.score` | scores every stored result of the run; writes `bench_scores` (section 12) |
 
 `document-processing` v1: `validate` → (`word_count`, `keywords`) → `report` →
 `notify`. Run input: `{"title": str, "text": str, "demo": {...}?}`.
@@ -534,7 +581,7 @@ if the hash differs, 409. `GET /notifications` lists records with their
 
 ### 9.2 Externally implemented task types (opt-in)
 Two settings let an operator add a task type whose code lives outside this repository
-(first user: the Academic Advisor transcript-extraction integration):
+(first use: real benchmark backends and scorers, section 12):
 
 * `RELAYFLOW_TASK_MODULES` — comma-separated modules imported by the registry at
   startup; importing a module registers its handlers with `@task_type`. A module that
@@ -588,6 +635,57 @@ Error body: `{"detail": {"code": "...", "message": "..."}}`.
 | `RELAYFLOW_TASK_MODULES` | empty | extra handler modules to import (9.2) |
 | `RELAYFLOW_DECLARED_TASK_TYPES` | empty | type names accepted without a local handler (9.2) |
 | `RELAYFLOW_WORKER_TASK_TYPES` | empty | restrict this worker's claims to these types (9.2) |
+| `RELAYFLOW_WORKER_RESOURCES` | empty | resources held exclusively by this worker, e.g. `gpu0` (7.1) |
+| `RELAYFLOW_WORKER_GROUP_HOLD_SECONDS` | 0 | stay on the last group while its retry is due within this time (6.3) |
+| `RELAYFLOW_BENCH_DATA_DIR` | empty | benchmark data files (items, keys) on this host (12) |
+| `RELAYFLOW_BENCH_FAKE_DIR` | temp dir | state of fake model servers (12, tests only) |
+
+## 12. Benchmark runs (1.3)
+
+**Shape.** A benchmark spec (`benchmarks/fake/fake-10.json` is the local example) names an
+items file and its SHA-256, the models (each pinned to a resource such as `gpu0`), the
+backend that serves them, the scorer and the retry policy. `python -m relayflow.bench submit
+SPEC` registers the workflow `bench-<name>` v1 and starts one run with the idempotency key
+`bench:<name>` (submitting again returns the same run):
+
+* one `bench.generate` task per (model, item), key `gNN_PPPPP` (model index, position in
+  that model's deterministically shuffled item order), `resource` = the model's resource,
+  `group` = the model;
+* one `score` task (`bench.score`, resource `scoring` by default) that depends on every
+  generation task.
+
+**Data stays out of the engine's inputs and out of git.** Item texts are read by each
+worker from `RELAYFLOW_BENCH_DATA_DIR` and verified by SHA-256; run inputs and task params
+carry only file names, hashes and item ids. `scripts/check_no_benchmark_data.py` (git
+hooks in `.githooks/`, and CI) blocks questions, answer keys and model outputs from commits.
+
+**Generation step.** The worker's `ModelHost` for the task's resource loads the model once
+and shares it among the worker's slots; switching models waits until no slot uses the
+current one. The backend returns a raw record (`final_text`, optional `reasoning_text`,
+token counts, timings). The result is inserted into `bench_results` by the completion hook
+(6.5): primary key `(run_id, model, item_id)` — the result idempotency key — plus unique
+`task_id` and `attempt_id`, an immutability trigger, and `content_sha256` (hash of the
+reasoning and final text) for comparing runs. A model-loaded event records each load.
+Errors: `BackendBroken`/`ModelOutOfMemory` and other exceptions are retryable (the model is
+reloaded before the next use); timeouts are retryable (6.7); a step that fails
+`max_attempts` times fails alone (6.8) and the other steps continue.
+
+**Score step.** Runs on the worker holding `scoring` (the locked scoring environment, the
+only place with the answer key). It reads all stored results of the run, checks there is
+exactly one per generation step, calls the scorer, and inserts one `bench_scores` row per
+(run, model, item) in its completion hook. Scorers may return `PENDING_SCORING` (no
+verdict) for items they cannot score yet. Because the score step depends on every
+generation step, a run with a failed generation step ends `failed` with scoring
+`blocked`; a manual retry (6.10) re-runs only the failed steps, then scoring.
+
+**Backends and scorers.** Built in: `fake` backend (`relayflow.bench.fake_model`: a separate
+HTTP server process per loaded model, with load time, a per-resource memory budget that
+makes an un-reaped orphan cause "out of memory", and deterministic answers) and `fake`
+scorer. Real ones register from a module in `RELAYFLOW_TASK_MODULES` with
+`@backend("name")` / `@scorer("name")`, outside this repository.
+
+**Fault injection** (`faults` in the spec: `oom`, `hang`, `error` per item and attempt)
+requires `RELAYFLOW_ENABLE_FAULT_INJECTION=1` on the submitter and the worker.
 
 ## Changelog
 * 1.0 (2026-10-01) — initial agreed specification.
@@ -599,8 +697,14 @@ Error body: `{"detail": {"code": "...", "message": "..."}}`.
 * 1.2 (2026-10-01) — the mock notification service gets its own PostgreSQL server in
   Compose (it previously shared RelayFlow's server, so a RelayFlow database outage also
   took the "external" receiver down). No engine behaviour changed.
-* 1.3 (2026-10-01) — opt-in externally implemented task types (9.2): handler modules
-  loaded from `RELAYFLOW_TASK_MODULES`, names accepted via
-  `RELAYFLOW_DECLARED_TASK_TYPES`, workers claim only types they can execute (7.1),
-  optionally narrowed with `RELAYFLOW_WORKER_TASK_TYPES`.
-  Defaults leave behaviour unchanged.
+* 1.3 (2026-11-18; feature freeze lifted by the user for benchmark runs) —
+  - opt-in externally implemented task types (9.2, first drafted 2026-10-01): handler
+    modules from `RELAYFLOW_TASK_MODULES`, names accepted via
+    `RELAYFLOW_DECLARED_TASK_TYPES`, workers claim only types they can execute (7.1),
+    optionally narrowed with `RELAYFLOW_WORKER_TASK_TYPES`;
+  - task `resource` and `group`; exclusive worker resources held by advisory locks;
+    claims prefer the last group, with an optional hold (3, 4, 6.3, 7.1);
+  - completion hooks: a handler's side record commits with its success (6.5);
+  - limits raised: 5000 tasks per definition (was 50), timeout up to 21600 s (was 600);
+  - shutdown hooks (7.4); benchmark runs and their tables (12).
+  Defaults leave the behaviour of existing workflows unchanged.

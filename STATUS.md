@@ -1,10 +1,47 @@
 # RelayFlow status
 
-_Last updated: 2026-10-01._ Read this first when resuming work.
+_Last updated: 2026-11-18._ Read this first when resuming work.
 
-## State: complete, feature-frozen
+## Current work: durable LLM benchmark runs (branch `feat/benchmark-runner`, local only)
 
-Feature development is frozen. Only bug fixes and verification changes should be made.
+The user lifted the feature freeze on 2026-11-18 to run their LLM benchmarks (the research
+repo `rosaiju/morgan-research-advisory`) durably on the lab GPU server. Plan: Step 1
+benchmark workflow → Step 2 crash testing → Step 3 dashboard view → Step 4 MCP server →
+Step 5 README. Each step is reviewed by the user before anything is pushed.
+
+**Step 1 (benchmark workflow): done locally, not pushed, awaiting review.** Spec v1.3
+(`docs/architecture.md` section 12 and the changelog). Verified on Windows 11 + Docker
+Desktop on 2026-11-18:
+
+| Check | Result |
+|---|---|
+| ruff format/check, mypy --strict (44 source files) | pass |
+| pytest, real PostgreSQL 17 | 198 passed, 2 skipped (stack tests, opt-in) |
+| `tests/integration/test_bench_run.py` repeated | 3/3 runs, 8/8 each |
+| `scripts/bench_local.py` (real processes: scheduler, gpu0 worker, scoring worker; fake models; 2 models x 10 items) | succeeded: 20 results, 20 scores (13 correct, 3 incorrect, 4 pending), 2 model loads, 21 attempts, no invariant violations, all processes exited 0. 19.2 s with 1 GPU slot, 13.0 s with 2 (single runs, fake model) |
+| `scripts/check_no_benchmark_data.py --tree HEAD` | clean |
+
+Bugs found while building Step 1 (all fixed, with regression tests):
+1. **Pre-existing on `main`:** `import relayflow.definitions` as the first import of a
+   process failed (circular import through `relayflow.engine`). Hidden because existing
+   entry points import other modules first. `tests/unit/test_imports.py`.
+2. The worker's resource-lock connection went back to the pool on release, so the
+   PostgreSQL advisory lock was not released (and another worker in the same process
+   could re-enter it). The connection is now detached from the pool.
+   `tests/integration/test_resources.py`.
+3. Windows: a venv `python.exe` is a launcher, so a child's pid differs from the
+   interpreter's; the fake model server is now identified by a random token.
+
+Not yet done or verified:
+- Nothing has run on the lab server (Ubuntu, RTX 4500 Ada). No llama.cpp backend or
+  research scorer exists yet; they will be plugin modules outside this repository.
+- Whether llama.cpp with a fixed seed reproduces identical text after a restart is
+  unmeasured (Step 2 will measure it; the fake model is deterministic by construction).
+- Crash testing (kills, simulated reboot): Step 2.
+
+## Earlier state (2026-10-01): complete, feature-frozen
+
+Feature development was frozen until 2026-11-18 (above).
 
 | # | Milestone | Commit |
 |---|---|---|
@@ -28,6 +65,9 @@ A separate session explored running Academic Advisor work through RelayFlow:
   local stash entry there, with its content kept in a separate clone that has no
   remote (`C:\Users\rohan\advisor-relayflow-lab\advisor-ai`).
 - Nothing in that repository was modified or pushed by the RelayFlow closeout.
+- 2026-11-18: its two generic commits (external task types; type-restricted claims) were
+  cherry-picked onto `feat/benchmark-runner` (`2531a93`, `90f3102`). Nothing
+  Advisor-specific was taken.
 
 ## Final verification (2026-10-01, closeout pass)
 
