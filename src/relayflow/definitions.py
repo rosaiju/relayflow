@@ -8,6 +8,7 @@ from __future__ import annotations
 import heapq
 import json
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -15,7 +16,10 @@ from relayflow.engine.errors import ValidationFailed
 
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 KEY_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
-MAX_TASKS = 50
+MAX_TASKS = 5000  # spec 1.3 (was 50): one task per (model, item) in a benchmark
+MAX_TIMEOUT_SECONDS = 21600  # spec 1.3 (was 600): one long LLM generation
+RESOURCE_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,39}$")
+MAX_GROUP_CHARS = 100
 MAX_PARAMS_BYTES = 4 * 1024
 
 TASK_DEFAULTS: dict[str, Any] = {
@@ -36,9 +40,11 @@ class TaskSpec:
     backoff_base_seconds: float
     backoff_max_seconds: float
     params: dict[str, Any] = field(default_factory=dict)
+    resource: str | None = None
+    group: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "key": self.key,
             "type": self.type,
             "depends_on": list(self.depends_on),
@@ -48,6 +54,12 @@ class TaskSpec:
             "backoff_max_seconds": self.backoff_max_seconds,
             "params": self.params,
         }
+        # Only present when set, so v1.2 definitions normalize exactly as before.
+        if self.resource is not None:
+            out["resource"] = self.resource
+        if self.group is not None:
+            out["group"] = self.group
+        return out
 
 
 @dataclass(frozen=True)
@@ -92,7 +104,7 @@ def _validate_task(
     if not isinstance(raw, dict):
         errors.append(f"{where}: must be an object")
         return None
-    allowed = {"key", "type", "depends_on", "params", *TASK_DEFAULTS}
+    allowed = {"key", "type", "depends_on", "params", "resource", "group", *TASK_DEFAULTS}
     unknown = sorted(set(raw) - allowed)
     if unknown:
         errors.append(f"{where}: unknown fields {unknown}")
@@ -119,8 +131,9 @@ def _validate_task(
     policy = {name: raw.get(name, default) for name, default in TASK_DEFAULTS.items()}
     if not _is_int(policy["max_attempts"]) or not 1 <= policy["max_attempts"] <= 10:
         errors.append(f"{where}: max_attempts must be an integer 1..10")
-    if not _is_number(policy["timeout_seconds"]) or not 1 <= policy["timeout_seconds"] <= 600:
-        errors.append(f"{where}: timeout_seconds must be 1..600")
+    timeout = policy["timeout_seconds"]
+    if not _is_number(timeout) or not 1 <= timeout <= MAX_TIMEOUT_SECONDS:
+        errors.append(f"{where}: timeout_seconds must be 1..{MAX_TIMEOUT_SECONDS}")
     base, cap = policy["backoff_base_seconds"], policy["backoff_max_seconds"]
     if not (_is_number(base) and _is_number(cap) and 0 < base <= cap <= 300):
         errors.append(f"{where}: require 0 < backoff_base_seconds <= backoff_max_seconds <= 300")
@@ -131,6 +144,15 @@ def _validate_task(
         params = {}
     elif len(canonical_json(params).encode()) > MAX_PARAMS_BYTES:
         errors.append(f"{where}: params exceed {MAX_PARAMS_BYTES} bytes")
+
+    resource = raw.get("resource")
+    if resource is not None and (not isinstance(resource, str) or not RESOURCE_RE.match(resource)):
+        errors.append(f"{where}: resource must match {RESOURCE_RE.pattern}")
+        resource = None
+    group = raw.get("group")
+    if group is not None and (not isinstance(group, str) or not 1 <= len(group) <= MAX_GROUP_CHARS):
+        errors.append(f"{where}: group must be a string of 1..{MAX_GROUP_CHARS} characters")
+        group = None
 
     return TaskSpec(
         key=key,
@@ -143,31 +165,39 @@ def _validate_task(
         backoff_base_seconds=float(base) if _is_number(base) else 1.0,
         backoff_max_seconds=float(cap) if _is_number(cap) else 1.0,
         params=params,
+        resource=resource,
+        group=group,
     )
 
 
 def find_cycle(edges: dict[str, tuple[str, ...]]) -> list[str] | None:
-    """Return one cycle (as a list of keys, first == last) or None. edges: task -> deps."""
+    """Return one cycle (as a list of keys, first == last) or None. edges: task -> deps.
+
+    Iterative depth-first search (spec 1.3 allows 5000 tasks, deeper than Python's
+    recursion limit)."""
     state: dict[str, int] = {}  # 1 = on stack, 2 = done
-    stack: list[str] = []
-
-    def visit(node: str) -> list[str] | None:
-        state[node] = 1
-        stack.append(node)
-        for dep in edges.get(node, ()):
-            if dep not in edges:
-                continue
-            if state.get(dep) == 1:
-                return [*stack[stack.index(dep) :], dep]
-            if dep not in state and (cycle := visit(dep)) is not None:
-                return cycle
-        stack.pop()
-        state[node] = 2
-        return None
-
-    for node in sorted(edges):
-        if node not in state and (cycle := visit(node)) is not None:
-            return cycle
+    for root in sorted(edges):
+        if root in state:
+            continue
+        path: list[str] = [root]
+        state[root] = 1
+        iters = [iter(edges.get(root, ()))]
+        while iters:
+            node = path[-1]
+            for dep in iters[-1]:
+                if dep not in edges:
+                    continue
+                if state.get(dep) == 1:
+                    return [*path[path.index(dep) :], dep]
+                if dep not in state:
+                    state[dep] = 1
+                    path.append(dep)
+                    iters.append(iter(edges.get(dep, ())))
+                    break
+            else:
+                state[node] = 2
+                path.pop()
+                iters.pop()
     return None
 
 
@@ -204,7 +234,7 @@ def validate_definition(spec: Any, known_types: frozenset[str] | None = None) ->
         t for i, raw in enumerate(raw_tasks) if (t := _validate_task(raw, i, known_types, errors))
     ]
     keys = [t.key for t in tasks]
-    duplicates = sorted({k for k in keys if keys.count(k) > 1})
+    duplicates = sorted(k for k, n in Counter(keys).items() if n > 1)
     if duplicates:
         errors.append(f"duplicate task keys {duplicates}")
     key_set = set(keys)

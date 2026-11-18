@@ -66,7 +66,11 @@ def test_rejects_duplicate_keys_and_bad_policy() -> None:
     errs = errors_of(
         spec(
             {"key": "a", "type": "demo.noop", "max_attempts": 0},
-            {"key": "a", "type": "demo.noop", "timeout_seconds": 10_000},
+            {
+                "key": "a",
+                "type": "demo.noop",
+                "timeout_seconds": 21_601,
+            },  # above the spec 1.3 limit
         )
     )
     assert any("duplicate task keys" in e for e in errs)
@@ -87,8 +91,9 @@ def test_rejects_unknown_fields_and_bad_names() -> None:
 def test_rejects_oversized_params_and_too_many_tasks() -> None:
     big = spec({"key": "a", "type": "demo.noop", "params": {"x": "y" * 5000}})
     assert any("params exceed" in e for e in errors_of(big))
-    many = spec(*({"key": f"t{i}", "type": "demo.noop"} for i in range(51)))
-    assert any("1..50" in e for e in errors_of(many))
+    # spec 1.3 raised the limit from 50 to 5000 (benchmarks: one task per model x item)
+    many = spec(*({"key": f"t{i}", "type": "demo.noop"} for i in range(5001)))
+    assert any("1..5000" in e for e in errors_of(many))
 
 
 def test_topological_order_is_deterministic() -> None:

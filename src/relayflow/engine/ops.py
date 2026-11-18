@@ -16,7 +16,7 @@ import hashlib
 import json
 import random
 import uuid
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
@@ -76,6 +76,14 @@ class ClaimedTask:
     input: dict[str, Any]
     attempt_number: int
     timeout_seconds: float
+    resource: str | None = None
+    group: str | None = None
+
+
+# Runs inside complete_attempt's transaction, after ownership is verified and the task is
+# marked succeeded (spec 6.5, 1.3): a handler's durable side record commits atomically with
+# its success, or not at all. Arguments: connection, run row, task row, attempt row.
+CompletionHook = Callable[[Connection, RowMapping, RowMapping, RowMapping], None]
 
 
 @dataclass(frozen=True)
@@ -195,13 +203,19 @@ def _task_rows(conn: Connection, run_id: UUID, *, lock: bool = False) -> list[Ro
     return list(conn.execute(text(sql), {"run_id": run_id}).mappings())
 
 
-def _materialized_input(run: Row, task: Row, outputs: Mapping[str, Any]) -> str:
+def _materialized_input(
+    run: Row, task: Row, outputs: Mapping[str, Any], params: Mapping[str, Any] | None = None
+) -> str:
     """Spec 6.2: everything a worker needs, persisted on the task row."""
-    spec_task = next(t for t in run["definition_snapshot"]["tasks"] if t["key"] == task["task_key"])
+    if params is None:
+        spec_task = next(
+            t for t in run["definition_snapshot"]["tasks"] if t["key"] == task["task_key"]
+        )
+        params = spec_task.get("params", {})
     return _json(
         {
             "run_input": run["input"],
-            "params": spec_task.get("params", {}),
+            "params": params,
             "deps": {dep: outputs[dep] for dep in task["depends_on"]},
         }
     )
@@ -461,9 +475,9 @@ def submit_run(
                 text(
                     "INSERT INTO tasks (id, run_id, task_key, task_type, depends_on, status, input, "
                     "max_attempts, timeout_seconds, backoff_base_seconds, backoff_max_seconds, "
-                    "queued_at) VALUES (:id, :run_id, :key, :type, :deps, :status, "
-                    "CAST(:input AS jsonb), :max_attempts, :timeout, :base, :cap, "
-                    "CASE WHEN :ready THEN now() END)"
+                    "resource, affinity_group, queued_at) VALUES (:id, :run_id, :key, :type, "
+                    ":deps, :status, CAST(:input AS jsonb), :max_attempts, :timeout, :base, :cap, "
+                    ":resource, :group, CASE WHEN :ready THEN now() END)"
                 ),
                 {
                     "id": uuid.uuid4(),
@@ -472,11 +486,15 @@ def submit_run(
                     "type": spec_task["type"],
                     "deps": list(spec_task["depends_on"]),
                     "status": status.value,
-                    "input": _materialized_input(run, task, {}) if ready else None,
+                    "input": _materialized_input(run, task, {}, spec_task.get("params", {}))
+                    if ready
+                    else None,
                     "max_attempts": spec_task["max_attempts"],
                     "timeout": spec_task["timeout_seconds"],
                     "base": spec_task["backoff_base_seconds"],
                     "cap": spec_task["backoff_max_seconds"],
+                    "resource": spec_task.get("resource"),
+                    "group": spec_task.get("group"),
                     "ready": ready,
                 },
             )
@@ -499,25 +517,54 @@ def claim_task(
     worker_id: str,
     lease_seconds: float,
     task_types: Collection[str] | None = None,
+    resources: Collection[str] = (),
+    prefer_group: str | None = None,
+    group_hold_seconds: float = 0.0,
 ) -> ClaimedTask | None:
     """T4: atomically claim one ready task (SKIP LOCKED) and create its attempt.
 
     `task_types` restricts the claim to types the caller can execute (spec 7.1);
-    None claims any type.
+    None claims any type. A task with a `resource` is claimable only by a caller
+    holding that resource; tasks without one are claimable by anyone (spec 1.3).
+    `prefer_group` claims a ready task of that group first (e.g. the loaded model).
+    With `group_hold_seconds` > 0, tasks of *other* groups are not claimed while a task
+    of `prefer_group` that this caller could claim becomes available within that many
+    seconds (a retry in backoff), so a worker does not switch models and switch back.
     """
-    type_filter = "" if task_types is None else "AND t.task_type = ANY(:types) "
+    type_filter = "AND {a}.task_type = ANY(:types) " if task_types is not None else ""
+    claimable = (
+        "{a}.status = 'queued' "
+        "AND ({a}.resource IS NULL OR {a}.resource = ANY(CAST(:resources AS text[]))) "
+        + type_filter
+    )
+    params: dict[str, Any] = {"resources": sorted(resources), "group": prefer_group}
+    if task_types is not None:
+        params["types"] = sorted(task_types)
+    hold = ""
+    if prefer_group is not None and group_hold_seconds > 0:
+        params["hold"] = group_hold_seconds
+        hold = (
+            "AND (t.affinity_group IS NOT DISTINCT FROM CAST(:group AS text) OR NOT EXISTS ("
+            "SELECT 1 FROM tasks h JOIN runs hr ON hr.id = h.run_id WHERE "
+            + claimable.format(a="h")
+            + "AND h.affinity_group = CAST(:group AS text) "
+            "AND h.available_at <= now() + make_interval(secs => CAST(:hold AS double precision)) "
+            "AND hr.status = 'running' AND hr.cancel_requested_at IS NULL)) "
+        )
     with engine.begin() as conn:
         task = (
             conn.execute(
                 text(
-                    "SELECT t.* FROM tasks t JOIN runs r ON r.id = t.run_id "
-                    "WHERE t.status = 'queued' AND t.available_at <= now() "
+                    "SELECT t.* FROM tasks t JOIN runs r ON r.id = t.run_id WHERE "
+                    + claimable.format(a="t")
+                    + "AND t.available_at <= now() "
                     "AND r.status = 'running' AND r.cancel_requested_at IS NULL "
-                    f"{type_filter}"
-                    "ORDER BY t.available_at, t.created_at "
+                    + hold
+                    + "ORDER BY (t.affinity_group IS NOT DISTINCT FROM CAST(:group AS text)) DESC, "
+                    "t.available_at, t.created_at, t.task_key "
                     "LIMIT 1 FOR NO KEY UPDATE OF t SKIP LOCKED"
                 ),
-                {} if task_types is None else {"types": sorted(task_types)},
+                params,
             )
             .mappings()
             .first()
@@ -580,6 +627,8 @@ def claim_task(
             input=task["input"],
             attempt_number=attempt_number,
             timeout_seconds=float(task["timeout_seconds"]),
+            resource=task["resource"],
+            group=task["affinity_group"],
         )
 
 
@@ -759,9 +808,17 @@ def _after_attempt_failure(
 
 
 def complete_attempt(
-    engine: Engine, *, attempt_id: UUID, lease_token: UUID, output: dict[str, Any]
+    engine: Engine,
+    *,
+    attempt_id: UUID,
+    lease_token: UUID,
+    output: dict[str, Any],
+    on_complete: CompletionHook | None = None,
 ) -> bool:
-    """T5: store the output and mark the task succeeded atomically. False if the report is stale."""
+    """T5: store the output and mark the task succeeded atomically. False if the report is stale.
+
+    `on_complete` runs in the same transaction after the success is recorded; if it raises,
+    nothing is committed and the exception propagates."""
     if not isinstance(output, dict):
         raise ValidationFailed(["task output must be a JSON object"])
     encoded = _json(output)
@@ -781,6 +838,8 @@ def complete_attempt(
             "last_error = NULL",
             out=encoded,
         )
+        if on_complete is not None:
+            on_complete(conn, run, task, attempt)
         _event(
             conn,
             run["id"],

@@ -33,6 +33,16 @@ class Settings(BaseSettings):
     declared_task_types: str = ""
     # Restricts which executable types this worker claims. Empty = all it can execute.
     worker_task_types: str = ""
+    # Spec 1.3. Resources this worker holds exclusively (e.g. "gpu0" or "scoring"); it
+    # claims tasks tagged with them, and a second worker cannot hold the same resource.
+    worker_resources: str = ""
+    # Spec 1.3: stay on the current group (model) while one of its retries is due within
+    # this many seconds, instead of switching models and switching back. 0 = off.
+    worker_group_hold_seconds: float = 0.0
+
+    @property
+    def worker_resource_list(self) -> list[str]:
+        return sorted({r.strip() for r in self.worker_resources.split(",") if r.strip()})
 
     @property
     def task_module_list(self) -> list[str]:
@@ -54,6 +64,11 @@ class Settings(BaseSettings):
             raise ValueError("heartbeat_seconds must be less than lease_seconds / 2")
         if not 1 <= self.worker_concurrency <= 64:
             raise ValueError("worker_concurrency must be between 1 and 64")
+        from relayflow.definitions import RESOURCE_RE
+
+        bad = [r for r in self.worker_resource_list if not RESOURCE_RE.match(r)]
+        if bad:
+            raise ValueError(f"worker_resources: invalid names {bad}")
         return self
 
 

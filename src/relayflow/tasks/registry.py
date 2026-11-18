@@ -12,8 +12,13 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
+
+if TYPE_CHECKING:
+    from sqlalchemy import Engine
+
+    from relayflow.engine.ops import CompletionHook
 
 
 class PermanentTaskError(Exception):
@@ -36,6 +41,14 @@ class TaskContext:
     deadline: float  # time.monotonic() value
     notify_url: str = "http://127.0.0.1:8100"
     fault_injection_enabled: bool = False
+    # Spec 1.3: the claimed task's resource tag and group, the claiming worker, and a
+    # database engine for handlers that must READ durable state (e.g. bench.score).
+    # Handlers never change engine state themselves; durable writes go through
+    # HandlerResult.on_complete, inside the completion transaction.
+    resource: str | None = None
+    group: str | None = None
+    worker_id: str = ""
+    db: Engine | None = None
     cancel_event: threading.Event = field(default_factory=threading.Event)
     timeout_event: threading.Event = field(default_factory=threading.Event)
     lost_event: threading.Event = field(default_factory=threading.Event)
@@ -66,9 +79,34 @@ class TaskContext:
             self.cancel_event.wait(min(remaining, 0.05))
 
 
-Handler = Callable[[TaskContext, dict[str, Any]], dict[str, Any]]
+@dataclass(frozen=True)
+class HandlerResult:
+    """A handler's output plus an optional write committed atomically with its success."""
+
+    output: dict[str, Any]
+    on_complete: CompletionHook | None = None
+
+
+Handler = Callable[[TaskContext, dict[str, Any]], "dict[str, Any] | HandlerResult"]
 
 _REGISTRY: dict[str, Handler] = {}
+_SHUTDOWN_HOOKS: list[Callable[[], None]] = []
+
+
+def register_shutdown_hook(fn: Callable[[], None]) -> None:
+    """Called once when a worker stops gracefully (e.g. to stop a model server)."""
+    if fn not in _SHUTDOWN_HOOKS:
+        _SHUTDOWN_HOOKS.append(fn)
+
+
+def run_shutdown_hooks() -> None:
+    for fn in list(_SHUTDOWN_HOOKS):
+        try:
+            fn()
+        except Exception:
+            import logging
+
+            logging.getLogger("relayflow.worker").warning("shutdown hook failed", exc_info=True)
 
 
 def task_type(name: str) -> Callable[[Handler], Handler]:
