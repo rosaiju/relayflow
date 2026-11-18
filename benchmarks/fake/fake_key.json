@@ -1,0 +1,16 @@
+{
+ "format": "relayflow-bench-key/1",
+ "note": "SYNTHETIC answers for fake_items.json.",
+ "answers": {
+  "fake/001": "115",
+  "fake/002": "58",
+  "fake/003": "79",
+  "fake/004": "50",
+  "fake/005": "175",
+  "fake/006": "106",
+  "fake/007": "78",
+  "fake/008": "34",
+  "fake/009": "76",
+  "fake/010": "161"
+ }
+}

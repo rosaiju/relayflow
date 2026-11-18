@@ -21,7 +21,7 @@ def test_every_module_imports_first() -> None:
         for m in pkgutil.walk_packages(relayflow.__path__, "relayflow.")
         if ".migrations." not in m.name and not m.name.endswith("__main__")
     )
-    assert "relayflow.definitions" in modules
+    assert "relayflow.definitions" in modules and "relayflow.bench.fake_model" in modules
     procs = {
         m: subprocess.Popen(
             [sys.executable, "-c", f"import {m}"],

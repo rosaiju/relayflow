@@ -146,6 +146,23 @@ INVARIANT_QUERIES: dict[str, str] = {
           (SELECT count(*) FROM attempts a WHERE a.task_id = t.id)""",
     "cancelled or cancelling run without cancel request": """
         SELECT id FROM runs WHERE status IN ('cancelling','cancelled') AND cancel_requested_at IS NULL""",
+    # Spec 12: exactly one stored result per succeeded generation step, from its own attempt.
+    "succeeded bench.generate task without exactly one bench result": """
+        SELECT t.id FROM tasks t WHERE t.task_type = 'bench.generate' AND t.status = 'succeeded'
+          AND (SELECT count(*) FROM bench_results b WHERE b.task_id = t.id) <> 1""",
+    "bench result whose generation step is not succeeded": """
+        SELECT b.task_id FROM bench_results b JOIN tasks t ON t.id = b.task_id
+        WHERE t.status <> 'succeeded'""",
+    "bench result not written by the step's succeeded attempt": """
+        SELECT b.task_id FROM bench_results b JOIN attempts a ON a.id = b.attempt_id
+        WHERE a.status <> 'succeeded' OR a.task_id <> b.task_id""",
+    "bench result key differs from its step's params": """
+        SELECT b.task_id FROM bench_results b JOIN tasks t ON t.id = b.task_id
+        WHERE t.input->'params'->>'model' <> b.model
+           OR t.input->'params'->>'item_id' <> b.item_id OR t.run_id <> b.run_id""",
+    "bench scores without a succeeded score step": """
+        SELECT s.task_id FROM bench_scores s JOIN tasks t ON t.id = s.task_id
+        WHERE t.status <> 'succeeded'""",
 }
 
 

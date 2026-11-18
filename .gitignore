@@ -16,3 +16,9 @@ frontend/test-results/
 frontend/playwright-report/
 bench-results/*.tmp
 demo-output/
+
+# Benchmark data and run output never enter git (scripts/check_no_benchmark_data.py)
+bench-data/
+crash-runs/
+*.jsonl
+*.parquet

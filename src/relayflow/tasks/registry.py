@@ -124,6 +124,7 @@ _plugins_loaded = False
 
 def _load_builtin() -> None:
     # Importing the modules registers their handlers.
+    from relayflow.bench import tasks as _bench  # noqa: F401
     from relayflow.tasks import demo, document, notify  # noqa: F401
 
     _load_plugins()

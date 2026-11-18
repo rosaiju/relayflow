@@ -1,0 +1,56 @@
+{
+ "format": "relayflow-bench-items/1",
+ "note": "SYNTHETIC test data generated for RelayFlow; not from any real benchmark.",
+ "items": [
+  {
+   "item_id": "fake/001",
+   "benchmark": "fake_math",
+   "prompt": "Synthetic test item. What is 91 + 24? End with a line 'ANSWER: <number>'."
+  },
+  {
+   "item_id": "fake/002",
+   "benchmark": "fake_math",
+   "prompt": "Synthetic test item. What is 13 + 45? End with a line 'ANSWER: <number>'."
+  },
+  {
+   "item_id": "fake/003",
+   "benchmark": "fake_math",
+   "prompt": "Synthetic test item. What is 41 + 38? End with a line 'ANSWER: <number>'."
+  },
+  {
+   "item_id": "fake/004",
+   "benchmark": "fake_student",
+   "prompt": "Synthetic test item. What is 27 + 23? End with a line 'ANSWER: <number>'."
+  },
+  {
+   "item_id": "fake/005",
+   "benchmark": "fake_math",
+   "prompt": "Synthetic test item. What is 96 + 79? End with a line 'ANSWER: <number>'."
+  },
+  {
+   "item_id": "fake/006",
+   "benchmark": "fake_math",
+   "prompt": "Synthetic test item. What is 21 + 85? End with a line 'ANSWER: <number>'."
+  },
+  {
+   "item_id": "fake/007",
+   "benchmark": "fake_math",
+   "prompt": "Synthetic test item. What is 64 + 14? End with a line 'ANSWER: <number>'."
+  },
+  {
+   "item_id": "fake/008",
+   "benchmark": "fake_math",
+   "prompt": "Synthetic test item. What is 13 + 21? End with a line 'ANSWER: <number>'."
+  },
+  {
+   "item_id": "fake/009",
+   "benchmark": "fake_student",
+   "prompt": "Synthetic test item. What is 37 + 39? End with a line 'ANSWER: <number>'."
+  },
+  {
+   "item_id": "fake/010",
+   "benchmark": "fake_math",
+   "prompt": "Synthetic test item. What is 74 + 87? End with a line 'ANSWER: <number>'."
+  }
+ ]
+}

@@ -39,6 +39,8 @@ class Settings(BaseSettings):
     # Spec 1.3: stay on the current group (model) while one of its retries is due within
     # this many seconds, instead of switching models and switching back. 0 = off.
     worker_group_hold_seconds: float = 0.0
+    # Directory with benchmark data files (items, keys) on this host. Never in git.
+    bench_data_dir: str = ""
 
     @property
     def worker_resource_list(self) -> list[str]:
