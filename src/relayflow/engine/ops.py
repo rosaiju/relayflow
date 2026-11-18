@@ -23,7 +23,9 @@ from uuid import UUID
 
 from sqlalchemy import Connection, Engine, RowMapping, text
 
-from relayflow.definitions import canonical_json, descendants, validate_definition
+# Module import (not names): relayflow.definitions imports relayflow.engine.errors, which
+# initializes this package; binding the module keeps the import order irrelevant.
+from relayflow import definitions as defs
 from relayflow.engine.errors import (
     DefinitionConflict,
     IdempotencyConflict,
@@ -235,7 +237,7 @@ def _promote_ready(conn: Connection, run: Row) -> list[str]:
 
 def _block_descendants(conn: Connection, run: Row, failed_key: str) -> list[str]:
     """T9: every pending transitive dependent of a terminally failed task becomes blocked."""
-    targets = descendants(run["definition_snapshot"], failed_key)
+    targets = defs.descendants(run["definition_snapshot"], failed_key)
     blocked = []
     for task in _task_rows(conn, run["id"]):
         if task["task_key"] in targets and task["status"] == TaskStatus.PENDING:
@@ -291,7 +293,7 @@ def _finalize_run(conn: Connection, run_id: UUID) -> str:
 
 
 def register_workflow(engine: Engine, spec: Any) -> RegisterResult:
-    workflow = validate_definition(spec)
+    workflow = defs.validate_definition(spec)
     normalized = workflow.to_dict()
     with engine.begin() as conn:
         new_id = conn.execute(
@@ -308,7 +310,7 @@ def register_workflow(engine: Engine, spec: Any) -> RegisterResult:
             text("SELECT id, spec FROM workflow_definitions WHERE name = :n AND version = :v"),
             {"n": workflow.name, "v": workflow.version},
         ).one()
-        if canonical_json(existing.spec) != canonical_json(normalized):
+        if defs.canonical_json(existing.spec) != defs.canonical_json(normalized):
             raise DefinitionConflict(
                 f"{workflow.name} v{workflow.version} already exists with a different definition; "
                 "register a new version instead"
@@ -370,7 +372,7 @@ def validate_run_input(
 
 
 def request_hash(workflow_name: str, workflow_version: int, run_input: Any) -> str:
-    payload = canonical_json(
+    payload = defs.canonical_json(
         {"workflow": workflow_name, "version": workflow_version, "input": run_input}
     )
     return hashlib.sha256(payload.encode()).hexdigest()
