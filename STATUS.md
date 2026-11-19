@@ -37,7 +37,18 @@ Not yet done or verified:
   research scorer exists yet; they will be plugin modules outside this repository.
 - Whether llama.cpp with a fixed seed reproduces identical text after a restart is
   unmeasured (Step 2 will measure it; the fake model is deterministic by construction).
-- Crash testing (kills, simulated reboot): Step 2.
+
+**Step 2 (crash testing): done locally, not pushed, awaiting review.**
+`scripts/crash_test.py` runs an uninterrupted baseline, then one trial per seed with
+random hard kills (GPU worker, scoring worker, scheduler) and simulated reboots (every
+process and model server killed, PostgreSQL SIGKILLed with `docker kill`) in a disposable
+PostgreSQL container. Measured 2026-11-18 (seeds 1-3, 21 crashes): every trial succeeded
+with 20/20 results and scores identical to the baseline, no duplicates, no invariant
+violations, no model server left running. Full numbers: `benchmarks/crash_results.md`.
+- Finding: a lost lease counts as an attempt, so a step hit by 3 crashes fails (seed 2);
+  the run then needs a manual retry. Kept as specified; flagged for the user.
+- Harness bug found and fixed before the measured run: its process scan matched its own
+  PowerShell command line (it counted itself as a leftover model server).
 
 ## Earlier state (2026-10-01): complete, feature-frozen
 
