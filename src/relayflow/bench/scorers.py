@@ -12,6 +12,7 @@ from a plugin module (RELAYFLOW_TASK_MODULES) with @scorer("name").
 from __future__ import annotations
 
 import re
+import time
 from collections.abc import Callable
 from typing import Any
 
@@ -49,7 +50,9 @@ ANSWER_RE = re.compile(r"ANSWER:\s*(-?\d+)\s*$")
 
 @scorer("fake")
 def fake_scorer(results: list[dict[str, Any]], options: dict[str, Any]) -> list[dict[str, Any]]:
-    """Options: key_file, key_sha256 (in RELAYFLOW_BENCH_DATA_DIR), pending_benchmarks."""
+    """Options: key_file, key_sha256 (in RELAYFLOW_BENCH_DATA_DIR), pending_benchmarks,
+    seconds (simulated scoring time, so crash tests can kill the scoring worker mid-score)."""
+    time.sleep(float(options.get("seconds", 0)))
     key = data.load_json(str(options["key_file"]), str(options["key_sha256"]))
     if not isinstance(key, dict) or key.get("format") != KEY_FORMAT:
         raise PermanentTaskError(f"key file must have format {KEY_FORMAT!r}")

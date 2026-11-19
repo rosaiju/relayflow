@@ -1,0 +1,50 @@
+{
+ "name": "fake-10-crash",
+ "items": {
+  "file": "fake_items.json",
+  "sha256": "a74e1f0d77d00dbfea7669c1dfc0645d2549b07087cc14a4975f31161845a6c8"
+ },
+ "models": [
+  {
+   "key": "fake-small",
+   "resource": "gpu0",
+   "options": {
+    "skill": 60,
+    "model_mib": 9000
+   }
+  },
+  {
+   "key": "fake-large",
+   "resource": "gpu0",
+   "options": {
+    "skill": 85,
+    "model_mib": 17000
+   }
+  }
+ ],
+ "backend": {
+  "name": "fake",
+  "options": {
+   "load_seconds": 3,
+   "seconds_per_item": 3,
+   "gpu_mib": 24000
+  }
+ },
+ "scorer": {
+  "name": "fake",
+  "options": {
+   "key_file": "fake_key.json",
+   "key_sha256": "2b6b5a300bdfd7da795a1e4564f43d85f83190bdfbb70fe509edb13687382648",
+   "pending_benchmarks": [
+    "fake_student"
+   ],
+   "seconds": 4
+  }
+ },
+ "generation": {
+  "max_attempts": 3,
+  "timeout_seconds": 60,
+  "backoff_base_seconds": 1,
+  "backoff_max_seconds": 5
+ }
+}

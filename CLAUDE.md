@@ -35,6 +35,7 @@ RELAYFLOW_STACK_TESTS=1 uv run pytest tests/stack -v   # disposable project "rel
 uv run python scripts/bench.py          # benchmarks (do not run alongside tests)
 uv run python scripts/bench_local.py    # fake 2-model x 10-item LLM benchmark, real processes
 uv run python -m relayflow.bench status RUN_ID   # benchmark progress per model
+uv run python scripts/crash_test.py --write-md   # crash test (~7 min; disposable postgres container on 15434)
 ```
 Never run `docker compose down -v` on the demo project unless the user asks: it deletes the
 database volume. (The stack tests' `down -v` is scoped to `-p relayflow-stacktest` only.)

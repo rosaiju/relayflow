@@ -681,7 +681,8 @@ generation step, a run with a failed generation step ends `failed` with scoring
 **Backends and scorers.** Built in: `fake` backend (`relayflow.bench.fake_model`: a separate
 HTTP server process per loaded model, with load time, a per-resource memory budget that
 makes an un-reaped orphan cause "out of memory", and deterministic answers) and `fake`
-scorer. Real ones register from a module in `RELAYFLOW_TASK_MODULES` with
+scorer (an optional `seconds` delay lets crash tests kill the scoring worker mid-score).
+Real ones register from a module in `RELAYFLOW_TASK_MODULES` with
 `@backend("name")` / `@scorer("name")`, outside this repository.
 
 **Fault injection** (`faults` in the spec: `oom`, `hang`, `error` per item and attempt)
