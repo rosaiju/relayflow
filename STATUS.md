@@ -1,6 +1,6 @@
 # RelayFlow status
 
-_Last updated: 2026-11-18._ Read this first when resuming work.
+_Last updated: 2026-11-20._ Read this first when resuming work.
 
 ## Current work: durable LLM benchmark runs (branch `feat/benchmark-runner`, local only)
 
@@ -42,13 +42,33 @@ Not yet done or verified:
 `scripts/crash_test.py` runs an uninterrupted baseline, then one trial per seed with
 random hard kills (GPU worker, scoring worker, scheduler) and simulated reboots (every
 process and model server killed, PostgreSQL SIGKILLed with `docker kill`) in a disposable
-PostgreSQL container. Measured 2026-11-18 (seeds 1-3, 21 crashes): every trial succeeded
+PostgreSQL container. Measured 2026-11-19 UTC per `report.json` (seeds 1-3, 21 crashes): every trial succeeded
 with 20/20 results and scores identical to the baseline, no duplicates, no invariant
 violations, no model server left running. Full numbers: `benchmarks/crash_results.md`.
 - Finding: a lost lease counts as an attempt, so a step hit by 3 crashes fails (seed 2);
   the run then needs a manual retry. Kept as specified; flagged for the user.
 - Harness bug found and fixed before the measured run: its process scan matched its own
   PowerShell command line (it counted itself as a leftover model server).
+
+**Step 3 (dashboard view): done locally, not pushed, awaiting review.** `d80e8fb`
+(status, API, spec), `37a7f3a` (dashboard). `GET /api/bench/runs[/{id}]` and the
+Benchmarks page (`/bench`): per model done/failed/running/remaining and mean measured
+seconds per item; per resource the healthy worker holding it, the run's last model load,
+the steps running there; time left = remaining x measured mean / slots, `unknown` with
+the reason until measured (spec 12, Progress). Verified 2026-11-20, Windows 11:
+
+| Check | Result |
+|---|---|
+| ruff format/check, mypy --strict (45 source files) | pass |
+| pytest, real PostgreSQL 17 | 204 passed, 2 skipped (stack tests, opt-in) |
+| frontend `tsc -b`, `vite build` | pass |
+| Playwright, 6 tests (5 existing + Benchmarks page) | 6 passed, against the Vite dev server proxying to the Compose API: the dashboard container could not bind 8080 (held by another local project's container), so nginx was not in the path |
+| Live: `bench_local.py --spec fake-10-crash.json --gpu-slots 1`, page screenshotted mid-run (light, dark, 390 px wide) | run OK; holder, last load, running step and estimate shown; no console errors, no horizontal overflow |
+
+Finding (measured once, fake model): an item's `wall_seconds` includes the model load it
+triggered, so the estimate runs high while a model has few results: 60.3 s shown when
+`fake-large` had 1 result, 29.6 s actual (the other 9 items averaged 3.25 s). Documented
+on the page and in the spec; a fix is the user's decision.
 
 ## Earlier state (2026-10-01): complete, feature-frozen
 
