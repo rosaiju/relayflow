@@ -32,6 +32,14 @@ export function seconds(value: number): string {
   return `${Math.round(value / 60)} min`;
 }
 
+/** Coarser form for durations that can run to hours (benchmark time left). */
+export function hoursMinutes(value: number): string {
+  if (value < 120) return seconds(value);
+  const minutes = Math.round(value / 60);
+  const h = Math.floor(minutes / 60);
+  return h > 0 ? `${h} h ${minutes % 60} min` : `${minutes} min`;
+}
+
 /** Seconds from `iso` until `now` (positive = in the past). */
 export function ago(iso: string, nowIso: string): number {
   return (new Date(nowIso).getTime() - new Date(iso).getTime()) / 1000;

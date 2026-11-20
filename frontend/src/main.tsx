@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { createBrowserRouter, Link, RouterProvider } from "react-router-dom";
 
 import { Layout } from "./components/Layout";
+import { BenchmarkRunPage, BenchmarksPage } from "./pages/Benchmarks";
 import { OverviewPage } from "./pages/Overview";
 import { RunDetailPage } from "./pages/RunDetail";
 import { RunsPage } from "./pages/Runs";
@@ -17,6 +18,8 @@ const router = createBrowserRouter([
       { path: "/runs", element: <RunsPage /> },
       { path: "/runs/:runId", element: <RunDetailPage /> },
       { path: "/submit", element: <SubmitPage /> },
+      { path: "/bench", element: <BenchmarksPage /> },
+      { path: "/bench/:runId", element: <BenchmarkRunPage /> },
       {
         path: "*",
         element: (

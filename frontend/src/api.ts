@@ -119,6 +119,65 @@ export interface Overview {
   };
 }
 
+// Benchmark runs (docs/architecture.md section 12, "Progress").
+export interface BenchRunSummary {
+  id: string;
+  benchmark: string;
+  status: RunStatus;
+  created_at: string;
+  finished_at: string | null;
+  steps_total: number;
+  steps_done: number;
+  steps_failed: number;
+}
+
+export interface BenchModelProgress {
+  model: string;
+  resource: string;
+  total: number;
+  done: number;
+  failed: number;
+  running: number;
+  remaining: number;
+  results_stored: number;
+  mean_wall_seconds: number | null;
+  scores: Record<string, number>;
+}
+
+export interface BenchRunningStep {
+  model: string;
+  item_id: string;
+  resource: string;
+  worker_id: string;
+  attempt_number: number;
+  started_at: string;
+}
+
+export interface BenchResource {
+  resource: string;
+  models: string[];
+  worker: { id: string; name: string; concurrency: number } | null;
+  last_model_loaded: { model: string; seconds: number; worker_id: string | null; at: string } | null;
+  running: BenchRunningStep[];
+  eta_seconds: number | null;
+  eta_basis: string;
+}
+
+export interface BenchStatus {
+  run_id: string;
+  benchmark: string;
+  status: RunStatus;
+  error: string | null;
+  created_at: string;
+  finished_at: string | null;
+  db_now: string;
+  models: BenchModelProgress[];
+  resources: BenchResource[];
+  eta_seconds: number | null;
+  running: BenchRunningStep[];
+  score_step: { status: TaskStatus; output: unknown; last_error: string | null } | null;
+}
+
 export interface SubmitBody {
   workflow_name: string;
   input: Record<string, unknown>;
@@ -173,4 +232,6 @@ export const api = {
     request<SubmitResult>("/runs", { method: "POST", body: JSON.stringify(body) }),
   cancel: (id: string) => request<{ status: RunStatus }>(`/runs/${id}/cancel`, { method: "POST" }),
   retry: (id: string) => request<{ status: RunStatus }>(`/runs/${id}/retry`, { method: "POST" }),
+  benchRuns: () => request<BenchRunSummary[]>("/bench/runs"),
+  benchRun: (id: string) => request<BenchStatus>(`/bench/runs/${id}`),
 };

@@ -704,7 +704,10 @@ dashboard's Benchmarks page). Read-only, from persisted state only:
   ÷ the holding worker's slots. It is `null`, with the reason, while a model with work
   left has no stored result yet or no healthy worker holds the resource. It assumes the
   remaining items take as long as the measured ones, counts running steps as not started,
-  and excludes model loads not yet seen, retries and the score step. The run's estimate
+  and excludes model loads not yet seen, retries and the score step. An item's
+  `wall_seconds` includes a model load it triggered, so the estimate runs high while a
+  model has few results (measured once on the fake model, 2026-11-20: 60.3 s shown at
+  one result vs 29.6 s actual). The run's estimate
   is the maximum over its resources (resources run in parallel), `null` if any is `null`.
 
 ## Changelog

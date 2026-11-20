@@ -408,6 +408,25 @@ footer {
   height: 100%;
   background: var(--succeeded);
 }
+.progress-stacked {
+  display: inline-flex;
+  width: 120px;
+}
+.progress-stacked > .seg-failed {
+  background: var(--failed);
+}
+.progress-stacked > .seg-running {
+  background: var(--running);
+}
+.text-failed {
+  color: var(--failed);
+  font-weight: 600;
+}
+.plain-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
 .pager {
   display: flex;
   gap: 1rem;

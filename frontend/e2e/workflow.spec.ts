@@ -87,3 +87,13 @@ test("status filter only lists matching runs", async ({ page }) => {
   await expect(badges.first()).toBeVisible();
   for (const text of await badges.allTextContents()) expect(text).toBe("cancelled");
 });
+
+test("benchmarks page loads from the API", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("link", { name: "Benchmarks" }).click();
+  await expect(page).toHaveURL(/\/bench$/);
+  await expect(page.getByRole("heading", { name: "Benchmarks" })).toBeVisible();
+  // The demo stack has no benchmark workers: either the list or its empty state, never an error.
+  await expect(page.getByTestId("bench-runs").or(page.getByText("No benchmark runs yet"))).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});
