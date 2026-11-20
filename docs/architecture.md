@@ -614,6 +614,8 @@ configuration selects code: requests still cannot submit code or commands.
 | POST | `/runs/{id}/retry` | 200 | 404, 409 not failed |
 | GET | `/workers` | 200 list with `healthy` flag | |
 | GET | `/overview` | 200 counts by run status, task status, workers | |
+| GET | `/bench/runs?limit=` (1.3) | 200 list of benchmark runs with generation-step counts | |
+| GET | `/bench/runs/{id}` (1.3) | 200 progress per model and per resource (12) | 404 not a benchmark run |
 
 Error body: `{"detail": {"code": "...", "message": "..."}}`.
 
@@ -688,6 +690,23 @@ Real ones register from a module in `RELAYFLOW_TASK_MODULES` with
 **Fault injection** (`faults` in the spec: `oom`, `hang`, `error` per item and attempt)
 requires `RELAYFLOW_ENABLE_FAULT_INJECTION=1` on the submitter and the worker.
 
+**Progress** (`GET /api/bench/runs/{id}`, `python -m relayflow.bench status`, the
+dashboard's Benchmarks page). Read-only, from persisted state only:
+
+* per model: generation steps done (succeeded), failed, running and remaining (not yet
+  succeeded, failed or cancelled), results and scores stored, and the mean measured
+  `wall_seconds` of its stored results;
+* per resource the run uses (the *GPU assignment*): the healthy worker (section 3)
+  listing it in `workers.resources` (a worker registers its resources only after taking
+  their advisory locks, so this is the holder), its slot count, the latest
+  `model_loaded` event of this run on that resource, and the steps running there;
+* time left per resource = Σ over its models (remaining × mean measured seconds per item)
+  ÷ the holding worker's slots. It is `null`, with the reason, while a model with work
+  left has no stored result yet or no healthy worker holds the resource. It assumes the
+  remaining items take as long as the measured ones, counts running steps as not started,
+  and excludes model loads not yet seen, retries and the score step. The run's estimate
+  is the maximum over its resources (resources run in parallel), `null` if any is `null`.
+
 ## Changelog
 * 1.0 (2026-10-01) — initial agreed specification.
 * 1.1 (2026-10-01) — after the independent review (`docs/spec-review.md`): row locks
@@ -707,5 +726,6 @@ requires `RELAYFLOW_ENABLE_FAULT_INJECTION=1` on the submitter and the worker.
     claims prefer the last group, with an optional hold (3, 4, 6.3, 7.1);
   - completion hooks: a handler's side record commits with its success (6.5);
   - limits raised: 5000 tasks per definition (was 50), timeout up to 21600 s (was 600);
-  - shutdown hooks (7.4); benchmark runs and their tables (12).
+  - shutdown hooks (7.4); benchmark runs and their tables (12);
+  - benchmark progress endpoints and estimate (10, 12; added 2026-11-20).
   Defaults leave the behaviour of existing workflows unchanged.

@@ -20,6 +20,7 @@ from sqlalchemy import Engine, text
 from sqlalchemy.exc import DBAPIError
 
 from relayflow import __version__
+from relayflow.bench.status import bench_status, list_bench_runs
 from relayflow.config import Settings, get_settings
 from relayflow.db import make_engine
 from relayflow.engine import ops, queries
@@ -220,6 +221,16 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
                 "fault_injection": settings.enable_fault_injection,
             },
         }
+
+    @api.get("/bench/runs")
+    def list_benchmark_runs(
+        limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    ) -> list[dict[str, Any]]:
+        return list_bench_runs(db, limit=limit)
+
+    @api.get("/bench/runs/{run_id}")
+    def benchmark_run(run_id: UUID) -> dict[str, Any]:
+        return bench_status(db, run_id, lease_seconds=settings.lease_seconds)
 
     @api.get("/{rest:path}", include_in_schema=False)
     def not_found(rest: str) -> None:

@@ -55,6 +55,16 @@ def main(argv: list[str] | None = None) -> int:
                 f"failed {m['failed']}  running {m['running']}  remaining {m['remaining']}  "
                 f"stored {m['results_stored']}  scores {m['scores'] or '-'}"
             )
+        for r in status["resources"]:
+            worker = r["worker"]
+            held = f"{worker['name']} ({worker['concurrency']} slots)" if worker else "no worker"
+            load = r["last_model_loaded"]
+            eta = r["eta_seconds"]
+            print(
+                f"  {r['resource']:<8} {held}  last loaded {load['model'] if load else '-'}  "
+                f"running {len(r['running'])}  time left "
+                f"{f'{eta:.0f} s' if eta is not None else 'unknown'} ({r['eta_basis']})"
+            )
         step = status["score_step"]
         if step:
             print(f"  score step: {step['status']}")

@@ -19,6 +19,7 @@ from typing import Any
 from uuid import UUID
 
 import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy import Engine, text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 
@@ -28,6 +29,7 @@ from relayflow.bench.spec import submit_benchmark
 from relayflow.bench.status import bench_status
 from relayflow.config import Settings, get_settings
 from relayflow.engine import claim_task, retry_run
+from relayflow.engine.workers import register_worker
 from relayflow.scheduler.main import Scheduler
 from relayflow.tasks.registry import TaskContext
 from relayflow.testing import check_invariants, run_status, wait_for
@@ -179,7 +181,68 @@ def test_fake_benchmark_runs_end_to_end(engine: Engine, settings: Settings) -> N
         (10, 0, 10),
         (10, 0, 10),
     ]
+    for m in status["models"]:  # mean of the stored, measured wall times
+        walls = [r["wall_seconds"] for r in results if r["model"] == m["model"]]
+        assert m["mean_wall_seconds"] == pytest.approx(sum(walls) / len(walls))
+    [gpu] = status["resources"]
+    assert gpu["resource"] == "gpu0" and gpu["models"] == ["fake-small", "fake-large"]
+    assert gpu["worker"] is None  # the workers have stopped
+    load_events = loads(engine, run_id)
+    assert gpu["last_model_loaded"]["model"] == load_events[-1]["data"]["model"]
+    assert (gpu["eta_seconds"], status["eta_seconds"]) == (0.0, 0.0)
+    assert gpu["running"] == []
     assert check_invariants(engine) == []
+
+
+def test_progress_api_before_any_result(engine: Engine, api_client: TestClient) -> None:
+    run_id = submit_benchmark(engine, fast_spec("progress"), data_base=FAKE).run_id
+    listed = api_client.get("/api/bench/runs").json()
+    assert [(r["id"], r["benchmark"], r["steps_total"], r["steps_done"]) for r in listed] == [
+        (str(run_id), "progress", 20, 0)
+    ]
+
+    body = api_client.get(f"/api/bench/runs/{run_id}").json()
+    assert [(m["model"], m["total"], m["remaining"]) for m in body["models"]] == [
+        ("fake-small", 10, 10),
+        ("fake-large", 10, 10),
+    ]
+    assert all(m["mean_wall_seconds"] is None for m in body["models"])
+    [gpu] = body["resources"]
+    assert gpu["worker"] is None and gpu["last_model_loaded"] is None
+    assert gpu["eta_seconds"] is None and body["eta_seconds"] is None
+    assert gpu["eta_basis"] == "no finished item yet for fake-large, fake-small"
+
+    # A healthy worker listing gpu0 is shown as its holder (with its slots); one that
+    # holds only another resource is not.
+    register_worker(
+        engine,
+        worker_id="w-gpu",
+        name="gpu-worker",
+        hostname="h",
+        pid=1,
+        concurrency=2,
+        resources=["gpu0"],
+    )
+    register_worker(
+        engine,
+        worker_id="w-score",
+        name="score-worker",
+        hostname="h",
+        pid=2,
+        concurrency=1,
+        resources=["scoring"],
+    )
+    gpu = api_client.get(f"/api/bench/runs/{run_id}").json()["resources"][0]
+    assert gpu["worker"] == {"id": "w-gpu", "name": "gpu-worker", "concurrency": 2}
+
+    plain = api_client.post(
+        "/api/runs",
+        json={"workflow_name": "document-processing", "input": {"title": "t", "text": "x y"}},
+    ).json()["run_id"]
+    for missing in (plain, str(uuid.uuid4())):
+        response = api_client.get(f"/api/bench/runs/{missing}")
+        assert response.status_code == 404
+        assert response.json()["detail"]["code"] == "run_not_found"
 
 
 def test_resubmitting_a_benchmark_returns_the_same_run(engine: Engine) -> None:
