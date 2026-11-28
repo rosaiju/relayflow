@@ -616,6 +616,7 @@ configuration selects code: requests still cannot submit code or commands.
 | GET | `/overview` | 200 counts by run status, task status, workers | |
 | GET | `/bench/runs?limit=` (1.3) | 200 list of benchmark runs with generation-step counts | |
 | GET | `/bench/runs/{id}` (1.3) | 200 progress per model and per resource (12) | 404 not a benchmark run |
+| POST | `/bench/runs` body `{question_set, models?}` (1.3) | 201 new / 200 existing `{run_id, created, benchmark, models}` | 422 unknown set or model, invalid spec, or disabled; 409 spec changed (12) |
 
 Error body: `{"detail": {"code": "...", "message": "..."}}`.
 
@@ -641,6 +642,8 @@ Error body: `{"detail": {"code": "...", "message": "..."}}`.
 | `RELAYFLOW_WORKER_GROUP_HOLD_SECONDS` | 0 | stay on the last group while its retry is due within this time (6.3) |
 | `RELAYFLOW_BENCH_DATA_DIR` | empty | benchmark data files (items, keys) on this host (12) |
 | `RELAYFLOW_BENCH_FAKE_DIR` | temp dir | state of fake model servers (12, tests only) |
+| `RELAYFLOW_BENCH_SPEC_DIR` | empty | benchmark specs `POST /bench/runs` may start (12); empty = disabled |
+| `RELAYFLOW_API_URL` | `http://127.0.0.1:8000` | where the MCP server reaches the API (12) |
 
 ## 12. Benchmark runs (1.3)
 
@@ -687,6 +690,28 @@ scorer (an optional `seconds` delay lets crash tests kill the scoring worker mid
 Real ones register from a module in `RELAYFLOW_TASK_MODULES` with
 `@backend("name")` / `@scorer("name")`, outside this repository.
 
+**Starting through the API** (1.3, added 2026-11-27). `POST /api/bench/runs` with
+`{question_set, models?}` starts the run for the spec `<RELAYFLOW_BENCH_SPEC_DIR>/<question_set>.json`
+(the items file must be in `RELAYFLOW_BENCH_DATA_DIR` on the API host; both unset = disabled,
+422). `models` omitted, empty or naming every model = the spec unchanged (same run as
+`python -m relayflow.bench submit`). A strict subset keeps the spec's model order and is named
+`<name>-<first 8 hex of sha256 of the chosen keys joined by ",">`, so each choice of models
+has its own definition and idempotency key; the same choice again returns the same run
+(200, `created: false`). Unknown question sets or models: 422 listing what is available.
+Like every API call this only records the run; workers holding the resources execute it.
+
+**MCP server** (`python -m relayflow.bench.mcp_server`, stdio, official MCP Python SDK).
+A stateless client of this HTTP API at `RELAYFLOW_API_URL`; no database connection. Tools:
+`start_run(question_set, models?)` → `POST /bench/runs`; `run_status(run_id)` →
+`GET /bench/runs/{id}`; `list_runs(limit=20)` → `GET /bench/runs`; `cancel_run(run_id)` →
+`GET /bench/runs/{id}` (refuses runs that are not benchmark runs, 404, and finished runs),
+`POST /runs/{id}/cancel` (6.9), then `GET /bench/runs/{id}` to report what was kept. Cancel
+keeps every stored result (immutable rows); a running step either stops at its check point
+without storing or completes and stores its one result (the primary key forbids a second).
+A cancelled run is final and cannot be resumed; starting the same question set and models
+again returns the cancelled run. API errors are returned as MCP tool errors with the
+API's message.
+
 **Fault injection** (`faults` in the spec: `oom`, `hang`, `error` per item and attempt)
 requires `RELAYFLOW_ENABLE_FAULT_INJECTION=1` on the submitter and the worker.
 
@@ -731,4 +756,5 @@ dashboard's Benchmarks page). Read-only, from persisted state only:
   - limits raised: 5000 tasks per definition (was 50), timeout up to 21600 s (was 600);
   - shutdown hooks (7.4); benchmark runs and their tables (12);
   - benchmark progress endpoints and estimate (10, 12; added 2026-11-20).
+  - `POST /bench/runs` and the MCP server (10, 11, 12; added 2026-11-27).
   Defaults leave the behaviour of existing workflows unchanged.
