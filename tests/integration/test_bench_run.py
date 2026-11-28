@@ -393,3 +393,34 @@ def test_orphaned_model_server_is_reaped_before_loading(monkeypatch: pytest.Monk
             pass
     finally:
         leftover.unload()
+
+
+def test_start_api_records_one_run_per_choice_of_models(engine: Engine, settings: Settings) -> None:
+    from relayflow.api.app import create_app
+
+    app_settings = settings.model_copy(
+        update={"bench_spec_dir": str(FAKE), "bench_data_dir": str(FAKE)}
+    )
+    with TestClient(create_app(settings=app_settings, engine=engine)) as client:
+        first = client.post("/api/bench/runs", json={"question_set": "fake-10"})
+        assert first.status_code == 201
+        body = first.json()
+        assert (body["benchmark"], body["models"]) == ("fake-10", ["fake-small", "fake-large"])
+        # Same as the CLI: the same spec is the same run.
+        cli = submit_benchmark(engine, BASE_SPEC, data_base=FAKE)
+        assert (str(cli.run_id), cli.created) == (body["run_id"], False)
+        again = client.post("/api/bench/runs", json={"question_set": "fake-10", "models": []})
+        assert (again.status_code, again.json()["run_id"]) == (200, body["run_id"])
+        one = client.post(
+            "/api/bench/runs", json={"question_set": "fake-10", "models": ["fake-small"]}
+        )
+        assert one.status_code == 201 and one.json()["run_id"] != body["run_id"]
+        bad = client.post("/api/bench/runs", json={"question_set": "../etc"})
+        assert (
+            bad.status_code == 422 and "unknown question set" in bad.json()["detail"]["errors"][0]
+        )
+    # The API recorded runs only: nothing was claimed or executed.
+    assert rows(engine, "SELECT count(*) AS n FROM attempts")[0]["n"] == 0
+    with TestClient(create_app(settings=settings, engine=engine)) as client:
+        off = client.post("/api/bench/runs", json={"question_set": "fake-10"})
+    assert off.status_code == 422 and "disabled" in off.json()["detail"]["errors"][0]

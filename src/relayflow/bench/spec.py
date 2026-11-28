@@ -9,6 +9,8 @@ idempotency key `bench:<name>`. Resubmitting the same spec returns the same run.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import random
 import re
 from pathlib import Path
@@ -232,6 +234,45 @@ def selected_item_ids(bench: dict[str, Any], base: Path | None = None) -> list[s
     ids = sorted(items)
     limit = bench["items"].get("limit")
     return ids[:limit] if limit else ids
+
+
+def list_question_sets(spec_dir: Path) -> list[str]:
+    """Names of the benchmark specs (`<question_set>.json`) in a spec directory."""
+    if not spec_dir.is_dir():
+        return []
+    return sorted(p.stem for p in spec_dir.glob("*.json") if NAME_RE.match(p.stem))
+
+
+def spec_for_models(spec_dir: Path, question_set: str, models: list[str] | None) -> dict[str, Any]:
+    """The spec `<spec_dir>/<question_set>.json`, narrowed to `models` (spec 12, Starting).
+
+    `models` empty or None means every model in the spec. A strict subset keeps the spec's
+    model order and gets its own name, `<name>-<8 hex of sha256 of the model keys>`, so
+    each choice of models is its own run with its own idempotency key; the same choice
+    again returns the same run.
+    """
+    available = list_question_sets(spec_dir)
+    if not NAME_RE.match(question_set) or question_set not in available:
+        raise ValidationFailed(
+            [f"unknown question set {question_set!r}; available: {available or 'none'}"]
+        )
+
+    spec = json.loads((spec_dir / f"{question_set}.json").read_text(encoding="utf-8"))
+    if not isinstance(spec, dict) or not isinstance(spec.get("models"), list):
+        raise ValidationFailed([f"spec {question_set}.json has no models list"])
+    keys = [m.get("key") for m in spec["models"] if isinstance(m, dict)]
+    wanted = list(models or [])
+    unknown = sorted(set(wanted) - set(keys))
+    if unknown:
+        raise ValidationFailed([f"models {unknown} are not in {question_set}; available: {keys}"])
+    if len(set(wanted)) != len(wanted):
+        raise ValidationFailed(["models must not repeat"])
+    if not wanted or set(wanted) == set(keys):
+        return spec
+    chosen = [k for k in keys if k in wanted]
+    digest = hashlib.sha256(",".join(chosen).encode()).hexdigest()[:8]
+    name = f"{str(spec.get('name', ''))[:49]}-{digest}"
+    return spec | {"name": name, "models": [m for m in spec["models"] if m.get("key") in wanted]}
 
 
 def submit_benchmark(

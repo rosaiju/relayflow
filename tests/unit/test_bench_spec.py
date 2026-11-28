@@ -111,3 +111,51 @@ def test_cycle_detection_handles_long_chains() -> None:
     chain["t4999"] = ("t0",)
     cycle = find_cycle(chain)
     assert cycle is not None and cycle[0] == cycle[-1] and len(cycle) == 5001
+
+
+# --- spec_for_models: what POST /api/bench/runs (and the MCP start_run tool) submits ---
+
+FAKE_DIR = ROOT / "benchmarks" / "fake"
+
+
+def test_question_sets_are_the_spec_files() -> None:
+    from relayflow.bench.spec import list_question_sets
+
+    assert list_question_sets(FAKE_DIR) == ["fake-10", "fake-10-crash"]
+    assert list_question_sets(FAKE_DIR / "missing") == []
+
+
+def test_spec_for_all_models_is_the_spec_unchanged() -> None:
+    from relayflow.bench.spec import spec_for_models
+
+    assert spec_for_models(FAKE_DIR, "fake-10", None) == SPEC
+    assert spec_for_models(FAKE_DIR, "fake-10", []) == SPEC
+    assert spec_for_models(FAKE_DIR, "fake-10", ["fake-large", "fake-small"]) == SPEC
+
+
+def test_spec_for_a_subset_gets_its_own_stable_name() -> None:
+    from relayflow.bench.spec import NAME_RE, spec_for_models
+
+    one = spec_for_models(FAKE_DIR, "fake-10", ["fake-large"])
+    assert [m["key"] for m in one["models"]] == ["fake-large"]
+    assert one["name"].startswith("fake-10-") and NAME_RE.match(one["name"])
+    assert spec_for_models(FAKE_DIR, "fake-10", ["fake-large"])["name"] == one["name"]
+    assert spec_for_models(FAKE_DIR, "fake-10", ["fake-small"])["name"] != one["name"]
+    validate_spec(one)  # still a valid spec
+
+
+@pytest.mark.parametrize(
+    ("question_set", "models", "message"),
+    [
+        ("nope", None, "unknown question set 'nope'"),
+        ("../fake-10", None, "unknown question set"),
+        ("fake-10", ["gpt-x"], "models ['gpt-x'] are not in fake-10"),
+        ("fake-10", ["fake-small", "fake-small"], "must not repeat"),
+    ],
+)
+def test_spec_for_models_rejects(question_set: str, models: list[str] | None, message: str) -> None:
+    from relayflow.bench.spec import spec_for_models
+
+    with pytest.raises(ValidationFailed) as exc:
+        spec_for_models(FAKE_DIR, question_set, models)
+    assert message in exc.value.errors[0]

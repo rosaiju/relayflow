@@ -41,6 +41,11 @@ class Settings(BaseSettings):
     worker_group_hold_seconds: float = 0.0
     # Directory with benchmark data files (items, keys) on this host. Never in git.
     bench_data_dir: str = ""
+    # Directory with benchmark specs (<question_set>.json) that POST /api/bench/runs may
+    # start. Empty = starting benchmark runs through the API is disabled.
+    bench_spec_dir: str = ""
+    # Where the MCP server (relayflow.bench.mcp_server) reaches the RelayFlow API.
+    api_url: str = "http://127.0.0.1:8000"
 
     @property
     def worker_resource_list(self) -> list[str]:

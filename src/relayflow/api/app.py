@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -20,6 +21,7 @@ from sqlalchemy import Engine, text
 from sqlalchemy.exc import DBAPIError
 
 from relayflow import __version__
+from relayflow.bench.spec import spec_for_models, submit_benchmark
 from relayflow.bench.status import bench_status, list_bench_runs
 from relayflow.config import Settings, get_settings
 from relayflow.db import make_engine
@@ -53,6 +55,11 @@ class SubmitRunRequest(BaseModel):
     workflow_version: int | None = Field(default=None, ge=1)
     input: dict[str, Any]
     idempotency_key: str | None = Field(default=None, min_length=1, max_length=200)
+
+
+class StartBenchmarkRequest(BaseModel):
+    question_set: str = Field(min_length=1, max_length=58)
+    models: list[str] | None = Field(default=None, max_length=99)
 
 
 def create_app(settings: Settings | None = None, engine: Engine | None = None) -> FastAPI:
@@ -227,6 +234,31 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
         limit: Annotated[int, Query(ge=1, le=200)] = 50,
     ) -> list[dict[str, Any]]:
         return list_bench_runs(db, limit=limit)
+
+    @api.post("/bench/runs")
+    def start_benchmark_run(body: StartBenchmarkRequest, response: Response) -> dict[str, Any]:
+        # Records the run only; workers holding the resources execute it (spec 12, Starting).
+        if not settings.bench_spec_dir or not settings.bench_data_dir:
+            raise ValidationFailed(
+                [
+                    "starting benchmark runs is disabled on this API: set "
+                    "RELAYFLOW_BENCH_SPEC_DIR and RELAYFLOW_BENCH_DATA_DIR"
+                ]
+            )
+        spec = spec_for_models(Path(settings.bench_spec_dir), body.question_set, body.models)
+        result = submit_benchmark(
+            db,
+            spec,
+            allow_fault_injection=settings.enable_fault_injection,
+            data_base=Path(settings.bench_data_dir),
+        )
+        response.status_code = 201 if result.created else 200
+        return {
+            "run_id": str(result.run_id),
+            "created": result.created,
+            "benchmark": spec["name"],
+            "models": [m["key"] for m in spec["models"]],
+        }
 
     @api.get("/bench/runs/{run_id}")
     def benchmark_run(run_id: UUID) -> dict[str, Any]:
