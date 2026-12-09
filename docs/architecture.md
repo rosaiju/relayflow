@@ -1,6 +1,6 @@
 # RelayFlow architecture and specification
 
-Version 1.3. This document is the agreed contract for the engine, the API, the
+Version 1.4. This document is the agreed contract for the engine, the API, the
 tests, and the dashboard. If code disagrees with this document, one of them is a
 bug; fix the code or amend this document deliberately (and note it in the
 changelog at the bottom).
@@ -644,6 +644,9 @@ Error body: `{"detail": {"code": "...", "message": "..."}}`.
 | `RELAYFLOW_BENCH_FAKE_DIR` | temp dir | state of fake model servers (12, tests only) |
 | `RELAYFLOW_BENCH_SPEC_DIR` | empty | benchmark specs `POST /bench/runs` may start (12); empty = disabled |
 | `RELAYFLOW_API_URL` | `http://127.0.0.1:8000` | where the MCP server reaches the API (12) |
+| `RELAYFLOW_RESEARCH_PYTHON` | empty | the research project's own interpreter, for the `research` backend and scorer (12, 1.4) |
+| `RELAYFLOW_RESEARCH_CODE_DIR` | empty | directory of the research harness's runner modules, called where they live (12, 1.4) |
+| `RELAYFLOW_RESEARCH_WORK_DIR` | empty | server logs, GPU telemetry and judge outputs of `research` runs; outside the repository (12, 1.4) |
 
 ## 12. Benchmark runs (1.3)
 
@@ -687,8 +690,41 @@ generation step, a run with a failed generation step ends `failed` with scoring
 HTTP server process per loaded model, with load time, a per-resource memory budget that
 makes an un-reaped orphan cause "out of memory", and deterministic answers) and `fake`
 scorer (an optional `seconds` delay lets crash tests kill the scoring worker mid-score).
-Real ones register from a module in `RELAYFLOW_TASK_MODULES` with
-`@backend("name")` / `@scorer("name")`, outside this repository.
+Others register from a module in `RELAYFLOW_TASK_MODULES` with
+`@backend("name")` / `@scorer("name")`. A scorer is called as `scorer(results, options, ctx)`
+with the score step's task context (1.4).
+
+**Research backend and scorer** (1.4, `relayflow.bench.research`, opt-in through
+`RELAYFLOW_TASK_MODULES`). They run the research harness on the GPU host without copying it:
+each backend instance (and each score step) starts `relayflow/bench/research_bridge.py`, a
+standard-library-only script, under `RELAYFLOW_RESEARCH_PYTHON`. The bridge imports the
+harness modules from `RELAYFLOW_RESEARCH_CODE_DIR` and calls them unchanged over a JSON-lines
+pipe, in its own process group:
+
+* *load*: refuses if `nvidia-smi` fails (no telemetry) or another process uses the GPU, checks
+  the GGUF's size (and, with `verify_gguf`, its SHA-256) against the harness's model registry,
+  then starts the model's llama-server through the harness's server manager (frozen arguments,
+  chat template, port from the backend option `port`). The `model_loaded` event records the
+  hashes of the harness's subset, item file, registry and template, the llama-server version,
+  and the server's offload report. Backend option `expected` (hashes) makes a load refuse
+  changed frozen files (permanent error).
+* *generate*: the harness's own per-item function (its seed rule, budgets, loop detector and
+  up-to-3-attempt infrastructure retry); its record is the stored raw result. RelayFlow's
+  per-item seed is not used. A record whose harness status is an infrastructure failure is
+  stored like any other answer and scored as the harness scores it (incorrect), as in the
+  research protocol. Only a dead bridge, an error reply or a refused load raises
+  (`BackendBroken`, retryable), and RelayFlow retries the step after reloading.
+* *score*: the harness's judges (on the GPU) for exactly the run's answers, then its scoring
+  function; each `bench_scores` row keeps the harness's status and row as `detail`. The judges
+  need the GPU, so the score step must run in the worker that holds the scorer option
+  `gpu_resource` (default `gpu0`), e.g. one worker with `RELAYFLOW_WORKER_RESOURCES=gpu0,scoring`;
+  the scorer then unloads that resource's model and keeps it free (`ModelHost.exclusive`: no
+  slot may load or use a model until it returns).
+
+Cancellation, a timeout or a lost lease kills the bridge's process group (bridge and
+llama-server). The items file of a research run holds item ids and benchmark names only
+(`prompt` omitted): questions, answer keys and outputs stay on the host (the harness's files,
+`bench_results`, `RELAYFLOW_RESEARCH_WORK_DIR`).
 
 **Starting through the API** (1.3, added 2026-11-27). `POST /api/bench/runs` with
 `{question_set, models?}` starts the run for the spec `<RELAYFLOW_BENCH_SPEC_DIR>/<question_set>.json`
@@ -758,3 +794,6 @@ dashboard's Benchmarks page). Read-only, from persisted state only:
   - benchmark progress endpoints and estimate (10, 12; added 2026-11-20).
   - `POST /bench/runs` and the MCP server (10, 11, 12; added 2026-11-27).
   Defaults leave the behaviour of existing workflows unchanged.
+* 1.4 (2026-12-09) — research backend and scorer (12, 11): the bridge to the research harness,
+  `RELAYFLOW_RESEARCH_*` settings; scorers receive the task context; an items file's `prompt`
+  is optional; `ModelHost.exclusive`. Existing specs and the fake backend are unchanged.

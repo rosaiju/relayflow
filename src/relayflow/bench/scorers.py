@@ -17,14 +17,15 @@ from collections.abc import Callable
 from typing import Any
 
 from relayflow.bench import data
-from relayflow.tasks.registry import PermanentTaskError
+from relayflow.tasks.registry import PermanentTaskError, TaskContext
 
 PENDING = "PENDING_SCORING"
 KEY_FORMAT = "relayflow-bench-key/1"
 
-# (results, options) -> scores. Each result: {"model", "item_id", "benchmark", "raw"}.
+# (results, options, ctx) -> scores. Each result: {"model", "item_id", "benchmark", "raw"}.
 # Each score: {"model", "item_id", "benchmark", "status", "correct", "detail"}.
-Scorer = Callable[[list[dict[str, Any]], dict[str, Any]], list[dict[str, Any]]]
+# ctx is the score step's TaskContext (run id, cooperative checks).
+Scorer = Callable[[list[dict[str, Any]], dict[str, Any], TaskContext], list[dict[str, Any]]]
 _SCORERS: dict[str, Scorer] = {}
 
 
@@ -49,7 +50,9 @@ ANSWER_RE = re.compile(r"ANSWER:\s*(-?\d+)\s*$")
 
 
 @scorer("fake")
-def fake_scorer(results: list[dict[str, Any]], options: dict[str, Any]) -> list[dict[str, Any]]:
+def fake_scorer(
+    results: list[dict[str, Any]], options: dict[str, Any], ctx: TaskContext
+) -> list[dict[str, Any]]:
     """Options: key_file, key_sha256 (in RELAYFLOW_BENCH_DATA_DIR), pending_benchmarks,
     seconds (simulated scoring time, so crash tests can kill the scoring worker mid-score)."""
     time.sleep(float(options.get("seconds", 0)))

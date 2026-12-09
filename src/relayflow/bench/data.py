@@ -6,6 +6,8 @@ own copy and refuses it if the hash differs.
 
 Items file:  {"format": "relayflow-bench-items/1",
               "items": [{"item_id": str, "benchmark": str, "prompt": str}, ...]}
+"prompt" may be omitted (empty) for a backend that reads each question from its own
+frozen, hash-checked item file, such as "research" (spec 12, 1.4).
 """
 
 from __future__ import annotations
@@ -69,7 +71,7 @@ def parse_items(raw: bytes) -> dict[str, Item]:
         raise PermanentTaskError(f"items file must have format {ITEMS_FORMAT!r}")
     items: dict[str, Item] = {}
     for entry in doc.get("items", []):
-        item = Item(str(entry["item_id"]), str(entry["benchmark"]), str(entry["prompt"]))
+        item = Item(str(entry["item_id"]), str(entry["benchmark"]), str(entry.get("prompt", "")))
         if item.item_id in items:
             raise PermanentTaskError(f"duplicate item_id {item.item_id!r} in items file")
         items[item.item_id] = item

@@ -162,7 +162,7 @@ def score(ctx: TaskContext, task_input: dict[str, Any]) -> HandlerResult:
         )
     ctx.check()
     name = bench["scorer"]["name"]
-    scores = scorers.get_scorer(name)(rows, bench["scorer"].get("options", {}))
+    scores = scorers.get_scorer(name)(rows, bench["scorer"].get("options", {}), ctx)
     ctx.check()
     if {(s["model"], s["item_id"]) for s in scores} != expected or len(scores) != len(expected):
         raise PermanentTaskError("scorer did not return exactly one score per result")

@@ -88,10 +88,20 @@ again. RelayFlow turns it into a workflow instead (spec:
   questions, answer keys and model outputs from commits. Only the synthetic
   `benchmarks/fake/` fixtures are in the repository.
 
-The built-in backend is a **fake model**: a separate server process per loaded model
-that imitates load time, per-question time, GPU memory and deterministic answers. It is
-not a GPU and not llama.cpp. Real backends and scorers plug in from a module outside
-this repository; none has been run yet.
+The built-in backend for local tests is a **fake model**: a separate server process per
+loaded model that imitates load time, per-question time, GPU memory and deterministic
+answers. It is not a GPU and not llama.cpp.
+
+For real models there is the **research backend and scorer** (`relayflow.bench.research`,
+spec 12, 1.4). It runs an existing research harness (llama.cpp servers, its frozen
+prompts, settings, scorers and LLM judges) from where it lives on the GPU host, in that
+project's own Python, through a small bridge process. RelayFlow never copies or imports
+the research code; it adds the durable parts: one task per question, each answer stored
+once, retries when a process dies, and progress. Configure it on the worker with
+`RELAYFLOW_TASK_MODULES=relayflow.bench.research` and `RELAYFLOW_RESEARCH_PYTHON`,
+`RELAYFLOW_RESEARCH_CODE_DIR`, `RELAYFLOW_RESEARCH_WORK_DIR`; questions are chosen with
+`scripts/research_items.py` (ids only). What has actually been run on real hardware is in
+[STATUS.md](STATUS.md).
 
 ### Crash test results (fake model, not a real one)
 
