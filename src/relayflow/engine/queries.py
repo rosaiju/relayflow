@@ -12,7 +12,7 @@ from uuid import UUID
 
 from sqlalchemy import Engine, text
 
-from relayflow.definitions import topological_order, validate_definition
+from relayflow import definitions as defs  # module import: see engine/ops.py
 from relayflow.engine.errors import RunNotFound, WorkflowNotFound
 
 
@@ -63,8 +63,8 @@ def get_run(engine: Engine, run_id: UUID) -> dict[str, Any]:
         )
         conn.rollback()
 
-    spec = validate_definition(run["definition_snapshot"])
-    order = {key: i for i, key in enumerate(topological_order(spec))}
+    spec = defs.validate_definition(run["definition_snapshot"])
+    order = {key: i for i, key in enumerate(defs.topological_order(spec))}
     by_task: dict[UUID, list[dict[str, Any]]] = {}
     for attempt in attempts:
         by_task.setdefault(attempt["task_id"], []).append(_row(attempt))

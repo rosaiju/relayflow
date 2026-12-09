@@ -11,6 +11,7 @@ No transaction is open while a handler runs.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import signal
@@ -23,8 +24,8 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any
 
-from sqlalchemy import Engine
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy import Connection, Engine, text
+from sqlalchemy.exc import DBAPIError, IntegrityError
 
 from relayflow import faults
 from relayflow.config import Settings
@@ -38,13 +39,16 @@ from relayflow.engine import (
     release_attempt,
 )
 from relayflow.engine.errors import ValidationFailed
-from relayflow.engine.workers import register_worker, worker_heartbeat
+from relayflow.engine.workers import register_worker, try_lock_resource, worker_heartbeat
 from relayflow.tasks.registry import (
+    HandlerResult,
     PermanentTaskError,
     TaskCancelled,
     TaskContext,
     TaskTimedOut,
+    executable_types,
     get_handler,
+    run_shutdown_hooks,
 )
 
 log = logging.getLogger("relayflow.worker")
@@ -69,6 +73,10 @@ class InFlight:
             return True
 
 
+class ResourceBusy(RuntimeError):
+    """Another live worker already holds one of this worker's resources (spec 1.3)."""
+
+
 class Worker:
     def __init__(self, settings: Settings, engine: Engine) -> None:
         self.settings = settings
@@ -87,6 +95,17 @@ class Worker:
         )
         # Local fail-safe margin: give up ownership a little before the database would.
         self._margin = min(settings.heartbeat_seconds, settings.lease_seconds * 0.25)
+        # Claim only what this process can run. A type declared for a specialised worker
+        # (RELAYFLOW_DECLARED_TASK_TYPES) is left queued for that worker instead of being
+        # claimed here and failed as unsupported.
+        self.task_types = sorted(_claimable_types(settings))
+        # Spec 1.3: exclusive resources (e.g. one GPU) held through PostgreSQL advisory locks
+        # on a dedicated connection. Claims of resource-tagged tasks happen only while held.
+        self.resources = settings.worker_resource_list
+        self._resource_conn: Connection | None = None
+        self._resources_held = threading.Event()
+        # The group (e.g. model) of the last claimed task; claims prefer it (spec 1.3).
+        self._last_group: str | None = None
 
     # ------------------------------------------------------------------ lifecycle
 
@@ -94,7 +113,60 @@ class Worker:
         with self._lock:
             return len(self._inflight)
 
+    def _acquire_resources(self, *, startup: bool) -> bool:
+        """Take every resource lock on a fresh connection. At startup a busy resource is fatal
+        (two workers must not share a GPU); later (after a lost connection) it is retried."""
+        if not self.resources:
+            self._resources_held.set()
+            return True
+        self._drop_resource_conn()
+        conn = self.engine.connect()
+        # Session-level advisory locks live as long as the physical connection. Detach it
+        # from the pool so closing it really ends the session (a pooled connection would
+        # keep the lock, and another worker in this process could re-enter it).
+        conn.detach()
+        try:
+            busy = [r for r in self.resources if not try_lock_resource(conn, r)]
+            conn.commit()
+        except BaseException:
+            conn.close()
+            raise
+        if busy:
+            conn.close()
+            if startup:
+                raise ResourceBusy(f"resources already held by another worker: {busy}")
+            log.warning("resources %s still held elsewhere; not claiming them yet", busy)
+            return False
+        self._resource_conn = conn
+        self._resources_held.set()
+        return True
+
+    def _drop_resource_conn(self) -> None:
+        self._resources_held.clear()
+        if self._resource_conn is not None:
+            with contextlib.suppress(Exception):
+                self._resource_conn.execute(text("SELECT pg_advisory_unlock_all()"))
+            with contextlib.suppress(Exception):
+                self._resource_conn.close()
+            self._resource_conn = None
+
+    def _check_resources(self) -> None:
+        """Called from the heartbeat thread: verify the lock connection is alive."""
+        if not self.resources:
+            return
+        if self._resource_conn is not None:
+            try:
+                self._resource_conn.execute(text("SELECT 1"))
+                self._resource_conn.commit()
+                return
+            except DBAPIError:
+                log.warning("lost the resource-lock connection; pausing resource claims")
+                self._drop_resource_conn()
+        with contextlib.suppress(DBAPIError):
+            self._acquire_resources(startup=False)
+
     def run(self) -> None:
+        self._acquire_resources(startup=True)
         self._retry_db(
             "register worker",
             lambda: register_worker(
@@ -104,14 +176,17 @@ class Worker:
                 hostname=socket.gethostname(),
                 pid=os.getpid(),
                 concurrency=self.settings.worker_concurrency,
+                resources=self.resources,
             ),
         )
         log.info(
-            "worker %s started (concurrency=%d lease=%.1fs heartbeat=%.1fs)",
+            "worker %s started (concurrency=%d lease=%.1fs heartbeat=%.1fs types=%s resources=%s)",
             self.id,
             self.settings.worker_concurrency,
             self.settings.lease_seconds,
             self.settings.heartbeat_seconds,
+            ",".join(self.task_types),
+            ",".join(self.resources) or "-",
         )
         self._heartbeat_thread.start()
         try:
@@ -154,7 +229,13 @@ class Worker:
             started = time.monotonic()
             try:
                 claimed = claim_task(
-                    self.engine, worker_id=self.id, lease_seconds=self.settings.lease_seconds
+                    self.engine,
+                    worker_id=self.id,
+                    lease_seconds=self.settings.lease_seconds,
+                    task_types=self.task_types,
+                    resources=self.resources if self._resources_held.is_set() else (),
+                    prefer_group=self._last_group,
+                    group_hold_seconds=self.settings.worker_group_hold_seconds,
                 )
             except DBAPIError as exc:
                 log.warning(
@@ -179,7 +260,13 @@ class Worker:
             deadline=renewed_at + claimed.timeout_seconds,
             notify_url=self.settings.notify_url,
             fault_injection_enabled=self.settings.enable_fault_injection,
+            resource=claimed.resource,
+            group=claimed.group,
+            worker_id=self.id,
+            db=self.engine,
         )
+        if claimed.group is not None:
+            self._last_group = claimed.group
         entry = InFlight(claimed=claimed, ctx=ctx, renewed_at=renewed_at)
         with self._lock:
             self._inflight[claimed.attempt_id] = entry
@@ -255,6 +342,9 @@ class Worker:
             )
             entry.take_report()
             return
+        hook = None
+        if isinstance(output, HandlerResult):
+            output, hook = output.output, output.on_complete
         if not isinstance(output, dict):
             output = {"value": output}
         try:
@@ -266,11 +356,16 @@ class Worker:
                     attempt_id=claimed.attempt_id,
                     lease_token=claimed.lease_token,
                     output=output,
+                    on_complete=hook,
                 ),
             )
         except ValidationFailed as exc:  # e.g. oversized output: the handler's fault
             entry.reported = False
             self._fail(entry, "failed (invalid output)", str(exc), retryable=False)
+        except IntegrityError as exc:  # the side record broke a constraint: never retried
+            entry.reported = False
+            detail = str(exc.orig).splitlines()[0] if exc.orig else str(exc)
+            self._fail(entry, "failed (constraint)", f"IntegrityError: {detail}", retryable=False)
 
     def _release(self, entry: InFlight, outcome: str) -> None:
         claimed = entry.claimed
@@ -316,6 +411,8 @@ class Worker:
                 accepted = call()
                 break
             except DBAPIError as exc:
+                if isinstance(exc, IntegrityError):
+                    raise  # a constraint violation is not an outage; retrying cannot help
                 if time.monotonic() > entry.renewed_at + self.settings.lease_seconds - self._margin:
                     log.warning(
                         "could not report %s/%s (%s) before the lease lapsed; the "
@@ -355,6 +452,7 @@ class Worker:
             time.sleep(interval)
 
     def _heartbeat_once(self) -> None:
+        self._check_resources()
         now = time.monotonic()
         with self._lock:
             entries = [e for e in self._inflight.values() if not e.reported]
@@ -445,7 +543,22 @@ class Worker:
             worker_heartbeat(self.engine, worker_id=self.id, in_flight=0, status="stopped")
         except DBAPIError:
             log.warning("could not mark worker stopped (database unavailable)")
+        run_shutdown_hooks()  # e.g. stop this worker's model server (spec 12.3)
+        self._drop_resource_conn()
         log.info("worker %s stopped", self.id)
+
+
+def _claimable_types(settings: Settings) -> frozenset[str]:
+    executable = executable_types()
+    wanted = settings.worker_task_type_set
+    if not wanted:
+        return executable
+    missing = wanted - executable
+    if missing:
+        raise ValueError(
+            f"RELAYFLOW_WORKER_TASK_TYPES names types with no handler here: {sorted(missing)}"
+        )
+    return wanted
 
 
 def install_signal_handlers(worker: Worker) -> None:

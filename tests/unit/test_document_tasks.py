@@ -43,6 +43,8 @@ def test_registry_has_only_the_expected_types() -> None:
         "demo.noop",
         "demo.sleep",
         "demo.fail",
+        "bench.generate",  # spec 1.3, section 12
+        "bench.score",
     }
 
 

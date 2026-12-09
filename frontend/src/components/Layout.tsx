@@ -64,6 +64,7 @@ export function Layout() {
           </NavLink>
           <NavLink to="/runs">Runs</NavLink>
           <NavLink to="/submit">Submit</NavLink>
+          <NavLink to="/bench">Benchmarks</NavLink>
         </nav>
         <Connection />
       </header>

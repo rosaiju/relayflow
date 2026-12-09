@@ -5,6 +5,15 @@ RelayFlow is a small durable workflow engine written in Python. It runs workflow
 unfinished work when a worker process crashes. A React dashboard shows the state
 stored in the database: task graphs, attempts, leases, retries and recoveries.
 
+In plain words: you describe a job as a set of steps, RelayFlow writes each step down
+in the database before and after it runs, and if a process dies halfway, another
+process picks up the unfinished steps. Finished steps are never thrown away.
+
+It also runs **LLM benchmarks** durably: every (model, question) pair is its own
+step, each answer is saved once, and a crash costs only the answers that were being
+generated at that moment ([Benchmark runner](#benchmark-runner)). An AI agent can
+start and watch benchmark runs through a small [MCP server](#mcp-server-let-an-ai-agent-control-benchmark-runs).
+
 It is an educational portfolio project, **not production software**. There is no
 authentication, it is meant for local use only, and execution is
 **at-least-once**, not exactly-once.
@@ -37,6 +46,99 @@ authentication, it is meant for local use only, and execution is
 - **A demonstration workflow.** Validate a synthetic document → word count ∥
   keywords → report → notify a separate **mock notification service** that
   deduplicates by a stable `run_id:task_key` idempotency key.
+
+## Benchmark runner
+
+A benchmark asks several models the same questions and scores the answers. Run as one
+long script, a crash or reboot halfway means working out what finished and starting
+again. RelayFlow turns it into a workflow instead (spec:
+[docs/architecture.md section 12](docs/architecture.md#12-benchmark-runs-13)).
+
+- **One task per (model, question) pair.** A benchmark spec (a JSON file, for example
+  [benchmarks/fake/fake-10.json](benchmarks/fake/fake-10.json)) names the questions
+  file, the models and the scorer. Submitting it creates one generation task for every
+  model-question pair, plus one scoring task that waits for all of them. Each
+  model's questions run in a fixed, shuffled order.
+- **Each result is saved once.** When a generation task finishes, its answer is
+  written to `bench_results` in the same transaction that marks the task succeeded.
+  The table's primary key is (run, model, question), so PostgreSQL itself refuses a
+  second answer for the same pair, and a trigger makes saved rows unchangeable.
+  Execution is at-least-once: a task killed mid-answer runs again, but only one
+  answer is ever kept.
+- **GPU-aware workers.** Each model is pinned to a resource such as `gpu0`. A worker
+  that holds `gpu0` takes a PostgreSQL lock on it, so no second worker can use the
+  same GPU, and only that worker claims `gpu0`'s tasks. It loads a model once, keeps
+  it loaded while it answers that model's questions, and switches models only when
+  no slot still uses the current one. Scoring runs on a separate `scoring` worker,
+  the only place with the answer key.
+- **Retries.** A failed or timed-out task (an error, out of GPU memory, a hang) is
+  retried with backoff, up to `max_attempts` (3 by default); the model is reloaded
+  first. A lost worker counts as a failed attempt. A task that runs out of attempts
+  fails on its own while the others carry on; the scoring step then stays blocked
+  and the run ends `failed`, and a manual retry re-runs only the failed tasks and
+  the scoring.
+- **Progress.** The dashboard's Benchmarks page, `python -m relayflow.bench status
+  RUN_ID` and `GET /api/bench/runs/{id}` show, per model, done / failed / running /
+  remaining, which worker holds each GPU and which model it last loaded, and the
+  time left. Time left is computed only from measured answer times; until a model
+  has a finished answer it says "unknown" and why.
+- **Benchmark data stays out of git.** Workers read questions and answer keys from a
+  local directory (`RELAYFLOW_BENCH_DATA_DIR`) and check their SHA-256; the database
+  stores only file names, hashes and question ids. A git hook and CI block
+  questions, answer keys and model outputs from commits. Only the synthetic
+  `benchmarks/fake/` fixtures are in the repository.
+
+The built-in backend is a **fake model**: a separate server process per loaded model
+that imitates load time, per-question time, GPU memory and deterministic answers. It is
+not a GPU and not llama.cpp. Real backends and scorers plug in from a module outside
+this repository; none has been run yet.
+
+### Crash test results (fake model, not a real one)
+
+`scripts/crash_test.py` runs the fake benchmark once without interruption (the
+baseline), then three trials (seeds 1, 2, 3) that hard-kill processes at random
+moments: the GPU worker, the scoring worker, the scheduler, or everything at once
+including PostgreSQL (a simulated reboot). The table below is copied unchanged from
+[benchmarks/crash_results.md](benchmarks/crash_results.md), measured 2026-11-19 (UTC)
+on Windows 11 with PostgreSQL 17. **Every trial used the fake model** (2 fake models x
+10 synthetic questions, real processes); nothing has run on a real GPU or with a real
+model yet.
+
+| | baseline | seed 1 | seed 2 | seed 3 |
+|---|---|---|---|---|
+| run status | succeeded | succeeded | succeeded | succeeded |
+| crashes injected | 0 | 7 | 7 | 7 |
+| by kind | 0 | 3 kill_gpu_worker, 2 kill_scoring_worker, 2 reboot | 2 kill_gpu_worker, 1 kill_scheduler, 1 kill_scoring_worker, 3 reboot | 2 kill_gpu_worker, 2 kill_scheduler, 1 kill_scoring_worker, 2 reboot |
+| stored results / distinct (model, item) | 20 / 20 | 20 / 20 | 20 / 20 | 20 / 20 |
+| scores | 20 | 20 | 20 | 20 |
+| results identical to baseline (sha256) | reference | 20/20 | 20/20 | 20/20 |
+| scores identical to baseline | reference | 20/20 | 20/20 | 20/20 |
+| attempts in total | 21 | 32 | 31 | 30 |
+| attempts lost to crashes (lease expired) | 0 | 11 | 10 | 9 |
+| steps redone (distinct) | 0 | 8 | 5 | 9 |
+| attempt-seconds lost | 0 | 30.5 | 30.1 | 17.0 |
+| other failed attempts | 0 | 0 | 0 | 0 |
+| steps failed, then manual run retry | 0 | 0 | 1 | 0 |
+| model loads (seconds) | 2 (7.18) | 7 (27.57) | 6 (25.24) | 5 (19.3) |
+| orphan model servers reaped | 0 | 3 | 2 | 2 |
+| model servers left running at the end | 0 | 0 | 0 | 0 |
+| invariant violations | 0 | 0 | 0 | 0 |
+| wall time (s) | 46.9 | 114.0 | 123.3 | 95.2 |
+| time added vs baseline (s) | - | 67.1 | 76.4 | 48.3 |
+| all checks | pass | pass | pass | pass |
+
+Over the 21 crashes, the record states that 1062.6 generation-seconds of finished
+steps were kept instead of being redone (computed from each stored step's measured
+time, not by running a restart-from-scratch runner), and 77.6 attempt-seconds of
+in-flight work were lost, plus 50.6 s of extra model loading compared with the
+baseline. These are seconds of the fake model on a laptop, not GPU-hours.
+
+In seed 2 one step was hit by enough crashes to use up its 3 attempts: a lost worker
+counts as an attempt. The run ended `failed`, the harness retried it (only that step
+and scoring re-ran), and the final results still matched the baseline. The record's
+limitations apply: real GPU cost is unmeasured (TODO), whether llama.cpp with a fixed
+seed gives identical text after a restart is unmeasured (TODO), and a process kill is
+not a power cut.
 
 ## Architecture
 
@@ -87,6 +189,89 @@ database volume**.
 | Automated crash-recovery demo with assertions (kills a worker mid-task, crashes a worker after the notification is sent, restarts PostgreSQL mid-run, restarts every service keeping the volume) | `uv sync; uv run python scripts/demo_recovery.py` |
 | Five-minute guided browser demo | [docs/browser-demo.md](docs/browser-demo.md) |
 | Benchmarks (throughput, dispatch latency, crash recovery) | `uv run python scripts/bench.py` → [BENCHMARKS.md](BENCHMARKS.md) |
+
+## Run a benchmark locally (fake model, no GPU)
+
+```powershell
+docker compose --profile bench up -d --build   # the stack plus a gpu0 worker and a scoring worker
+```
+
+The `bench` profile adds two workers: `bench-gpu0` holds the resource `gpu0` and starts
+fake model server processes, and `bench-scoring` holds `scoring`. The API reads
+benchmark specs and data from `benchmarks/fake/` (mounted read-only at `/bench`); set
+`RELAYFLOW_BENCH_DIR` to a directory outside the repository for real data.
+
+Start a run with the MCP server (below), or directly:
+
+```powershell
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/api/bench/runs -ContentType "application/json" -Body '{"question_set": "fake-10"}'
+```
+
+Then open **http://127.0.0.1:8080/bench** for the Benchmarks page, or run
+`uv run python -m relayflow.bench status RUN_ID`. Starting the same question set with
+the same models again returns the same run instead of starting a second one.
+
+Without Docker for the workers, `uv run python scripts/bench_local.py` runs the same
+fake benchmark with real local processes in its own database.
+
+## MCP server: let an AI agent control benchmark runs
+
+`relayflow.bench.mcp_server` is a small [MCP](https://modelcontextprotocol.io) server
+(official MCP Python SDK) with four tools:
+
+| tool | what it does |
+|---|---|
+| `start_run(question_set, models?)` | starts a benchmark run and returns its `run_id`. `question_set` is a spec name such as `fake-10`; `models` is a list of model keys from that spec (all of them if omitted). The same arguments again return the same run (`created: false`). |
+| `run_status(run_id)` | progress per model (done, failed, running, remaining, results stored), the worker holding each GPU, the last model loaded there, and the time left (or why it is unknown) |
+| `list_runs(limit=20)` | recent benchmark runs, newest first, with their status |
+| `cancel_run(run_id)` | cancels a run safely: steps not started are cancelled, results already saved are kept, a step running right now either stops before saving or saves its one answer, and nothing is saved twice. A cancelled run cannot be resumed. |
+
+**How it talks to RelayFlow.** The agent (Claude Code or Claude Desktop) starts the MCP
+server as a child process and sends it tool calls over stdin/stdout. The MCP server
+turns each tool call into ordinary HTTP requests to the RelayFlow API
+(`RELAYFLOW_API_URL`, default `http://127.0.0.1:8000`), the same API the dashboard
+uses, and passes the answer back. It has no database connection, keeps no state and
+never runs benchmark steps itself. The API only writes the request into PostgreSQL
+(for example "this run exists, these 21 steps are waiting"); the GPU and scoring
+workers find that work in the database and do it. So the chain is: agent → MCP
+server → HTTP → API → PostgreSQL ← workers.
+
+```
+start_run   → POST /api/bench/runs
+run_status  → GET  /api/bench/runs/{id}
+list_runs   → GET  /api/bench/runs
+cancel_run  → GET  /api/bench/runs/{id}, POST /api/runs/{id}/cancel, GET /api/bench/runs/{id}
+```
+
+**Connect it to Claude Code** (from the repository root, with the stack running):
+
+```powershell
+claude mcp add relayflow-bench -e RELAYFLOW_API_URL=http://127.0.0.1:8000 -- uv --directory "$PWD" run python -m relayflow.bench.mcp_server
+claude mcp list        # relayflow-bench should show as connected
+```
+
+Then ask, for example: *"Start the fake-10 benchmark with only fake-small, then tell me
+its progress."* Remove it with `claude mcp remove relayflow-bench`.
+
+**Connect it to Claude Desktop**: add this to `claude_desktop_config.json`
+(Windows: `%APPDATA%\Claude\claude_desktop_config.json`; Settings → Developer → Edit
+Config opens it), with your clone's path, then restart Claude Desktop:
+
+```json
+{
+  "mcpServers": {
+    "relayflow-bench": {
+      "command": "uv",
+      "args": ["--directory", "C:\\path\\to\\relayflow", "run", "python", "-m", "relayflow.bench.mcp_server"],
+      "env": { "RELAYFLOW_API_URL": "http://127.0.0.1:8000" }
+    }
+  }
+}
+```
+
+The MCP server needs the API to be running and, to start runs, the API needs
+`RELAYFLOW_BENCH_SPEC_DIR` and `RELAYFLOW_BENCH_DATA_DIR` (the Compose stack sets both).
+There is no authentication: keep the API on localhost.
 
 ## Tests
 

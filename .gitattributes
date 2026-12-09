@@ -1,0 +1,2 @@
+# Synthetic fixtures are verified by SHA-256: never convert line endings.
+benchmarks/fake/*.json -text

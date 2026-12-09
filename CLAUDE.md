@@ -5,7 +5,14 @@ dashboard. Not production software. Read `STATUS.md` first, then
 `docs/architecture.md` (the specification; code must match it).
 
 ## Scope
-- **Feature-frozen (2026-10-01).** Only bug fixes and verification changes.
+- Feature freeze (2026-10-01) **lifted by the user on 2026-11-18** for benchmark runs
+  (spec v1.3, section 12), on branch `feat/benchmark-runner`. Work one step at a time; the
+  user reviews each step before anything is pushed. Never push without their approval.
+- **Benchmark data never enters git**: no questions, answer keys or model outputs
+  (`scripts/check_no_benchmark_data.py`; hooks via `git config core.hooksPath .githooks`).
+  Only the synthetic `benchmarks/fake/` fixtures (ids `fake/...`) are committed.
+- Benchmark numbers in docs must be measured, never estimated; leave a TODO otherwise.
+- Nothing is installed or run on the lab server without the user's approval.
 - Orchestration is implemented here: no Celery/Temporal/Hatchet/Prefect or other engine.
 - PostgreSQL is the only coordination mechanism. Never AnchorDB, never SQLite in tests.
 - The API never executes tasks (no FastAPI BackgroundTasks for durable work).
@@ -26,12 +33,16 @@ cd frontend; npm ci; npm run typecheck; npm run build; npx playwright test
 uv run python scripts/demo_recovery.py  # automated crash-recovery demo (Docker)
 RELAYFLOW_STACK_TESTS=1 uv run pytest tests/stack -v   # disposable project "relayflow-stacktest"
 uv run python scripts/bench.py          # benchmarks (do not run alongside tests)
+uv run python scripts/bench_local.py    # fake 2-model x 10-item LLM benchmark, real processes
+uv run python -m relayflow.bench status RUN_ID   # benchmark progress per model
+uv run python scripts/crash_test.py --write-md   # crash test (~7 min; disposable postgres container on 15434)
 ```
 Never run `docker compose down -v` on the demo project unless the user asks: it deletes the
 database volume. (The stack tests' `down -v` is scoped to `-p relayflow-stacktest` only.)
 
 ## Commit and push rules
-- Commit each meaningful, verified change with a descriptive message, then push.
+- Commit each meaningful, verified change with a descriptive message. Push only after the
+  user has reviewed it (see Scope).
 - `main` must stay coherent (tests/lint pass). Unfinished work goes on a branch.
 - Review staged files for credentials, private data, databases, `node_modules`,
   build output, and binaries before committing.

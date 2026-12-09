@@ -1,0 +1,3 @@
+#!/bin/sh
+# Block benchmark questions, answer keys and model outputs (RelayFlow is public).
+exec uv run --quiet python scripts/check_no_benchmark_data.py --staged

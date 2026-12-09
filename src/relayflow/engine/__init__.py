@@ -2,6 +2,7 @@
 
 from relayflow.engine.ops import (
     ClaimedTask,
+    CompletionHook,
     HeartbeatResult,
     RecoveryResult,
     RegisterResult,
@@ -23,6 +24,7 @@ from relayflow.engine.queries import get_run
 
 __all__ = [
     "ClaimedTask",
+    "CompletionHook",
     "HeartbeatResult",
     "RecoveryResult",
     "RegisterResult",

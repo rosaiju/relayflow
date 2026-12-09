@@ -1,10 +1,96 @@
 # RelayFlow status
 
-_Last updated: 2026-10-01._ Read this first when resuming work.
+_Last updated: 2026-11-20._ Read this first when resuming work.
 
-## State: complete, feature-frozen
+## Current work: durable LLM benchmark runs (branch `feat/benchmark-runner`, local only)
 
-Feature development is frozen. Only bug fixes and verification changes should be made.
+The user lifted the feature freeze on 2026-11-18 to run their LLM benchmarks (the research
+repo `rosaiju/morgan-research-advisory`) durably on the lab GPU server. Plan: Step 1
+benchmark workflow → Step 2 crash testing → Step 3 dashboard view → Step 4 MCP server →
+Step 5 README. Each step is reviewed by the user before anything is pushed.
+
+**Step 1 (benchmark workflow): done locally, not pushed, awaiting review.** Spec v1.3
+(`docs/architecture.md` section 12 and the changelog). Verified on Windows 11 + Docker
+Desktop on 2026-11-18:
+
+| Check | Result |
+|---|---|
+| ruff format/check, mypy --strict (44 source files) | pass |
+| pytest, real PostgreSQL 17 | 198 passed, 2 skipped (stack tests, opt-in) |
+| `tests/integration/test_bench_run.py` repeated | 3/3 runs, 8/8 each |
+| `scripts/bench_local.py` (real processes: scheduler, gpu0 worker, scoring worker; fake models; 2 models x 10 items) | succeeded: 20 results, 20 scores (13 correct, 3 incorrect, 4 pending), 2 model loads, 21 attempts, no invariant violations, all processes exited 0. 19.2 s with 1 GPU slot, 13.0 s with 2 (single runs, fake model) |
+| `scripts/check_no_benchmark_data.py --tree HEAD` | clean |
+
+Bugs found while building Step 1 (all fixed, with regression tests):
+1. **Pre-existing on `main`:** `import relayflow.definitions` as the first import of a
+   process failed (circular import through `relayflow.engine`). Hidden because existing
+   entry points import other modules first. `tests/unit/test_imports.py`.
+2. The worker's resource-lock connection went back to the pool on release, so the
+   PostgreSQL advisory lock was not released (and another worker in the same process
+   could re-enter it). The connection is now detached from the pool.
+   `tests/integration/test_resources.py`.
+3. Windows: a venv `python.exe` is a launcher, so a child's pid differs from the
+   interpreter's; the fake model server is now identified by a random token.
+
+Not yet done or verified:
+- Nothing has run on the lab server (Ubuntu, RTX 4500 Ada). No llama.cpp backend or
+  research scorer exists yet; they will be plugin modules outside this repository.
+- Whether llama.cpp with a fixed seed reproduces identical text after a restart is
+  unmeasured (Step 2 will measure it; the fake model is deterministic by construction).
+
+**Step 2 (crash testing): done locally, not pushed, awaiting review.**
+`scripts/crash_test.py` runs an uninterrupted baseline, then one trial per seed with
+random hard kills (GPU worker, scoring worker, scheduler) and simulated reboots (every
+process and model server killed, PostgreSQL SIGKILLed with `docker kill`) in a disposable
+PostgreSQL container. Measured 2026-11-19 UTC per `report.json` (seeds 1-3, 21 crashes): every trial succeeded
+with 20/20 results and scores identical to the baseline, no duplicates, no invariant
+violations, no model server left running. Full numbers: `benchmarks/crash_results.md`.
+- Finding: a lost lease counts as an attempt, so a step hit by 3 crashes fails (seed 2);
+  the run then needs a manual retry. Kept as specified; flagged for the user.
+- Harness bug found and fixed before the measured run: its process scan matched its own
+  PowerShell command line (it counted itself as a leftover model server).
+
+**Step 3 (dashboard view): done locally, not pushed, awaiting review.** `d80e8fb`
+(status, API, spec), `37a7f3a` (dashboard). `GET /api/bench/runs[/{id}]` and the
+Benchmarks page (`/bench`): per model done/failed/running/remaining and mean measured
+seconds per item; per resource the healthy worker holding it, the run's last model load,
+the steps running there; time left = remaining x measured mean / slots, `unknown` with
+the reason until measured (spec 12, Progress). Verified 2026-11-20, Windows 11:
+
+| Check | Result |
+|---|---|
+| ruff format/check, mypy --strict (45 source files) | pass |
+| pytest, real PostgreSQL 17 | 204 passed, 2 skipped (stack tests, opt-in) |
+| frontend `tsc -b`, `vite build` | pass |
+| Playwright, 6 tests (5 existing + Benchmarks page) | 6 passed, against the Vite dev server proxying to the Compose API: the dashboard container could not bind 8080 (held by another local project's container), so nginx was not in the path |
+| Live: `bench_local.py --spec fake-10-crash.json --gpu-slots 1`, page screenshotted mid-run (light, dark, 390 px wide) | run OK; holder, last load, running step and estimate shown; no console errors, no horizontal overflow |
+
+Finding (measured once, fake model): an item's `wall_seconds` includes the model load it
+triggered, so the estimate runs high while a model has few results: 60.3 s shown when
+`fake-large` had 1 result, 29.6 s actual (the other 9 items averaged 3.25 s). Documented
+on the page and in the spec; a fix is the user's decision.
+
+**Step 5 (README + Compose `bench` profile): committed 2026-12-09.** README covers the
+benchmark runner, the crash results (table copied unchanged from
+`benchmarks/crash_results.md`, checked with `diff`; fake model only), running it, the
+dashboard and the MCP server. `docker-compose.yml` adds the opt-in `bench` profile
+(`bench-gpu0`, `bench-scoring`) and mounts `RELAYFLOW_BENCH_DIR` (default
+`benchmarks/fake`) read-only at `/bench`. Verified 2026-12-09, Windows 11:
+
+| Check | Result |
+|---|---|
+| ruff format/check, mypy --strict (46 source files) | pass |
+| pytest, real PostgreSQL 17 | 221 passed, 2 skipped (stack tests, opt-in) |
+| `docker compose config -q` | pass |
+
+Not verified: `docker compose --profile bench up` was not started and no run went
+through the Compose bench workers; the README's `claude mcp add` and Claude Desktop
+config were not tried end to end; no Benchmarks-page screenshot is in `docs/images`
+(the README does not show one). Frontend unchanged, Playwright not rerun.
+
+## Earlier state (2026-10-01): complete, feature-frozen
+
+Feature development was frozen until 2026-11-18 (above).
 
 | # | Milestone | Commit |
 |---|---|---|
@@ -28,6 +114,9 @@ A separate session explored running Academic Advisor work through RelayFlow:
   local stash entry there, with its content kept in a separate clone that has no
   remote (`C:\Users\rohan\advisor-relayflow-lab\advisor-ai`).
 - Nothing in that repository was modified or pushed by the RelayFlow closeout.
+- 2026-11-18: its two generic commits (external task types; type-restricted claims) were
+  cherry-picked onto `feat/benchmark-runner` (`2531a93`, `90f3102`). Nothing
+  Advisor-specific was taken.
 
 ## Final verification (2026-10-01, closeout pass)
 
