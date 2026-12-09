@@ -2,6 +2,78 @@
 
 _Last updated: 2026-12-09._ Read this first when resuming work.
 
+## Current work: MCP verification (branch `feat/mcp-verification`, not pushed): done, awaiting review
+
+Goal: confirm the benchmark MCP server works from Claude Code on Windows, with the fake
+benchmark only (Docker `bench` profile deliberately not used; lab server not touched).
+
+**Automated checks, done by Claude Code on 2026-12-09 (Windows 11, PowerShell 5.1, Claude
+Code 2.1.340, uv 0.11.3, mcp 2.3.0):**
+
+| Check | Result |
+|---|---|
+| README's `claude mcp add relayflow-bench -e RELAYFLOW_API_URL=http://127.0.0.1:8000 -- uv --directory "$PWD" run python -m relayflow.bench.mcp_server`, run in Windows PowerShell 5.1 | works as written: `--` reaches `claude.exe`; stored in local scope (`~/.claude.json`, not in the repo) |
+| `claude mcp get relayflow-bench` / `claude mcp list` | `Connected` (Claude Code starts the server and completes the MCP handshake) |
+| `scripts/mcp_smoke.py` (new): MCP client over stdio → server launched with the same `uv --directory` command → own API on 8011 → own database → real scheduler, gpu0 and scoring workers, fake models | 12/12 checks passed: four tools listed; `start_run` creates, repeats return the same run, unknown set is a tool error; `run_status` followed run A to `succeeded`, 10/10 results; `list_runs` includes it; `cancel_run` refuses the finished run; run B cancelled mid-run, ended `cancelled` with 1 result kept; restarting B returns the cancelled run; no invariant violations |
+| ruff, mypy --strict, pytest before each commit | pass; 221 passed, 2 skipped (stack tests, opt-in) |
+
+Bugs and setup problems found and fixed:
+1. `pyproject.toml` allowed `mcp>=1.20`, but the server imports `mcp.server.mcpserver`,
+   which 1.x lacks (checked: 1.26.0 fails to import, 2.0.0 works). Now `mcp>=2.0,<3`.
+   The lock already pinned 2.3.0, so lock-based installs were not affected.
+2. The local demo stack's `api` container dated from 2026-11-20, before the `/bench` mount
+   and `RELAYFLOW_BENCH_*` settings, so `start_run` could not have worked against it.
+   Recreated with `docker compose up -d --build api` (and the scheduler); README now says
+   so. `mocknotify` was crash-looping because `mocknotify-db` was not running; started.
+3. README did not say that the same question set and models return the same run even
+   after it finished or was cancelled (the spec did). Added.
+
+**Tool calls from a Claude Code session, done by Claude Code on 2026-12-09:** the four
+registered `relayflow-bench` MCP tools, called directly by the agent (no API calls,
+scripts or CLI in their place) against the demo Compose stack (API on 8000, demo
+database), with two local workers started for the test (`python -m relayflow.worker`:
+`gpu0`/`bench.generate` and `scoring`/`bench.score`, concurrency 1, fake models, data
+and specs from `benchmarks/fake`):
+
+| Check | Result |
+|---|---|
+| `start_run("fake-10", ["fake-small"])` | `created: true`, run `ada6e89b…` |
+| same call again | `created: false`, same run id (no duplicate) |
+| `run_status`, polled | `running` (model load 2.24 s shown) → `succeeded` in ~9 s: 10/10 done, 10 results stored, scores 5 correct, 3 incorrect, 2 pending; score step succeeded |
+| `list_runs(5)` | lists the run as `succeeded`, 10/10 steps |
+| `cancel_run` on the succeeded run | refused as a tool error ("already succeeded … Nothing was changed") |
+| `start_run("fake-10-crash", ["fake-large"])`, `cancel_run` once `run_status` showed 2 results stored and 1 step running | `cancelling`, kept 2 results, 1 step still running → `cancelled` at 14:53:16.5 UTC (the last `run_status` before the cancel read the clock at 14:53:13.0, so at most 3.5 s after it) with 3 results stored (the running step finished first and stored its one result, as documented); a second `cancel_run` was refused ("already cancelled") |
+| Read-only check of the demo database afterwards | run A 10 results, run B 3 results (fake/001, 004, 005), one per (model, item); run B tasks 3 succeeded, 8 cancelled (7 generation + score); `check_invariants`: no violations; worker logs had no errors |
+
+No bugs found in this pass. Observation, not changed (matches spec 12, "remaining = not
+yet succeeded, failed or cancelled"): `run_status` has no per-model `cancelled` count, so
+the cancelled run shows `total 10, done 3, failed 0, remaining 0` and the 7 cancelled
+steps are not visible in the numbers. Adding a `cancelled` field is the user's decision.
+The workers were stopped with a hard kill (`taskkill /T /F`, which also ended the fake
+model server); their `workers` rows stay `active` with a stale heartbeat, and
+`GET /api/workers` reports both `healthy: false`. Logs:
+`crash-runs/mcp-manual-20261209T145223Z/` (ignored by git). Not verified at all yet:
+Claude Desktop config, the Docker `bench` profile.
+
+**Scores of the successful run (5 correct, 3 incorrect, 2 pending) are expected, not a
+scoring bug.** Checked 2026-12-09: `fake/004` and `fake/009` are `fake_student` items,
+which the spec's `pending_benchmarks` leaves at `PENDING_SCORING` by design (student
+questions need a sandbox). The fake model answers wrong on purpose when a hash of (model,
+item, seed) is at or above its `skill` (60 for `fake-small`). Recomputing `fake_answer`
+with the run's seed (20260929) reproduced all 10 stored answers exactly, and comparing
+them with `fake_key.json` by hand gives the same verdicts as the stored scores: 001, 003,
+007, 008, 010 correct; 002 (65 vs 58), 005 (182 vs 175), 006 (109 vs 106) incorrect.
+
+**Pre-merge review of the branch (2026-12-09):** diff against `main` read in full
+(CLAUDE.md, README, STATUS, `pyproject.toml`, `uv.lock`, `scripts/mcp_smoke.py`). README
+claims checked against code: the "disabled on this API" message (`api/app.py`), one run
+per model choice and no restart after cancel (`bench/spec.py`, idempotency key per model
+choice). Scan of the whole branch diff: no IP other than 127.0.0.1, no email, personal
+path or name, no keys or tokens (only the existing local Postgres placeholder
+`relayflow:relayflow`); `check_no_benchmark_data.py --tree HEAD` clean; commits authored
+with the noreply address. Fixed: `mcp_smoke.py` kept the parent's handle to each process
+log open (closed now; smoke test rerun, 12/12 passed, no processes left).
+
 ## Durable LLM benchmark runs: Steps 1-5 merged into `main` (2026-12-09)
 
 The user lifted the feature freeze on 2026-11-18 to run their LLM benchmarks (the research

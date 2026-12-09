@@ -209,7 +209,10 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/api/bench/runs -Conten
 
 Then open **http://127.0.0.1:8080/bench** for the Benchmarks page, or run
 `uv run python -m relayflow.bench status RUN_ID`. Starting the same question set with
-the same models again returns the same run instead of starting a second one.
+the same models again returns the same run instead of starting a second one. This holds
+even after that run has finished or been cancelled: each choice of models (all, only
+`fake-small`, only `fake-large`) gets one run per database, and a cancelled run cannot be
+restarted.
 
 Without Docker for the workers, `uv run python scripts/bench_local.py` runs the same
 fake benchmark with real local processes in its own database.
@@ -271,7 +274,23 @@ Config opens it), with your clone's path, then restart Claude Desktop:
 
 The MCP server needs the API to be running and, to start runs, the API needs
 `RELAYFLOW_BENCH_SPEC_DIR` and `RELAYFLOW_BENCH_DATA_DIR` (the Compose stack sets both).
-There is no authentication: keep the API on localhost.
+If your `api` container was created before these settings existed, `start_run` fails
+with "starting benchmark runs is disabled on this API"; recreate it with
+`docker compose up -d --build api`. Runs only make progress while workers holding `gpu0`
+and `scoring` are running (the `bench` profile above, or `scripts/bench_local.py`'s own
+processes). There is no authentication: keep the API on localhost.
+
+**Check the whole chain automatically** (needs only the Compose PostgreSQL):
+
+```powershell
+uv run python scripts/mcp_smoke.py
+```
+
+It starts the MCP server exactly as Claude Code does (`uv --directory … run python -m
+relayflow.bench.mcp_server`, over stdio), plus its own API on port 8011, scheduler, gpu0
+worker and scoring worker, in its own database (`relayflow_mcp_smoke`; the demo
+database is not touched). Then it calls all four tools on the fake benchmark and exits 0
+only if every check passes.
 
 ## Tests
 
