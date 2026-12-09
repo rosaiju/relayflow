@@ -15,6 +15,12 @@ x-relayflow-env: &relayflow-env
   # Task types executed by a specialised worker outside this stack (e.g. the Academic
   # Advisor integration). Empty by default: only built-in types are accepted.
   RELAYFLOW_DECLARED_TASK_TYPES: ${RELAYFLOW_DECLARED_TASK_TYPES:-}
+  # Benchmark specs and data (spec 12). The default is the synthetic fixtures in git;
+  # point RELAYFLOW_BENCH_DIR at a directory outside the repository for real data.
+  RELAYFLOW_BENCH_SPEC_DIR: /bench
+  RELAYFLOW_BENCH_DATA_DIR: /bench
+
+x-bench-volume: &bench-volume "${RELAYFLOW_BENCH_DIR:-./benchmarks/fake}:/bench:ro"
 
 services:
   postgres:
@@ -48,6 +54,7 @@ services:
     build: .
     command: ["uvicorn", "--factory", "relayflow.api.app:create_app", "--host", "0.0.0.0", "--port", "8000"]
     environment: *relayflow-env
+    volumes: [*bench-volume]
     ports:
       - "127.0.0.1:${RELAYFLOW_API_PORT:-8000}:8000"
     depends_on:
@@ -78,6 +85,44 @@ services:
     environment:
       <<: *relayflow-env
       RELAYFLOW_WORKER_NAME: worker-b
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    stop_grace_period: 20s
+    restart: "no"
+
+  # Benchmark workers (opt-in: docker compose --profile bench up -d). One holds the
+  # resource gpu0 and runs generation steps; with the fake backend it starts fake model
+  # server processes (no GPU needed). The other holds scoring and runs the score step.
+  bench-gpu0:
+    image: relayflow-python:local
+    build: .
+    profiles: [bench]
+    command: ["python", "-m", "relayflow.worker"]
+    environment:
+      <<: *relayflow-env
+      RELAYFLOW_WORKER_NAME: bench-gpu0
+      RELAYFLOW_WORKER_RESOURCES: gpu0
+      RELAYFLOW_WORKER_TASK_TYPES: bench.generate
+      RELAYFLOW_WORKER_CONCURRENCY: ${RELAYFLOW_BENCH_GPU_SLOTS:-2}
+      RELAYFLOW_WORKER_GROUP_HOLD_SECONDS: 10
+    volumes: [*bench-volume]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    stop_grace_period: 20s
+    restart: "no"
+
+  bench-scoring:
+    image: relayflow-python:local
+    build: .
+    profiles: [bench]
+    command: ["python", "-m", "relayflow.worker"]
+    environment:
+      <<: *relayflow-env
+      RELAYFLOW_WORKER_NAME: bench-scoring
+      RELAYFLOW_WORKER_RESOURCES: scoring
+      RELAYFLOW_WORKER_TASK_TYPES: bench.score
+      RELAYFLOW_WORKER_CONCURRENCY: 1
+    volumes: [*bench-volume]
     depends_on:
       migrate: { condition: service_completed_successfully }
     stop_grace_period: 20s

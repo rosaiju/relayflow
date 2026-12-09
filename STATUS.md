@@ -70,6 +70,24 @@ triggered, so the estimate runs high while a model has few results: 60.3 s shown
 `fake-large` had 1 result, 29.6 s actual (the other 9 items averaged 3.25 s). Documented
 on the page and in the spec; a fix is the user's decision.
 
+**Step 5 (README + Compose `bench` profile): committed 2026-12-09.** README covers the
+benchmark runner, the crash results (table copied unchanged from
+`benchmarks/crash_results.md`, checked with `diff`; fake model only), running it, the
+dashboard and the MCP server. `docker-compose.yml` adds the opt-in `bench` profile
+(`bench-gpu0`, `bench-scoring`) and mounts `RELAYFLOW_BENCH_DIR` (default
+`benchmarks/fake`) read-only at `/bench`. Verified 2026-12-09, Windows 11:
+
+| Check | Result |
+|---|---|
+| ruff format/check, mypy --strict (46 source files) | pass |
+| pytest, real PostgreSQL 17 | 221 passed, 2 skipped (stack tests, opt-in) |
+| `docker compose config -q` | pass |
+
+Not verified: `docker compose --profile bench up` was not started and no run went
+through the Compose bench workers; the README's `claude mcp add` and Claude Desktop
+config were not tried end to end; no Benchmarks-page screenshot is in `docs/images`
+(the README does not show one). Frontend unchanged, Playwright not rerun.
+
 ## Earlier state (2026-10-01): complete, feature-frozen
 
 Feature development was frozen until 2026-11-18 (above).
