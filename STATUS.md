@@ -2,7 +2,44 @@
 
 _Last updated: 2026-12-09._ Read this first when resuming work.
 
-## Current work: MCP verification (branch `feat/mcp-verification`, not pushed): done, awaiting review
+## Current work: real LLM integration (branch `feat/real-llm-integration`, from `main` at `3976048`, not pushed)
+
+Goal (user, 2026-12-09): replace the fake model with the real research backend and scoring
+on the lab GPU server (RTX 4500 Ada), calling the research code where it lives on the server
+(not copied here), then run Ornith-1.5-35B-A3B on 30 panel questions with the frozen
+settings and compare with the stored run. Spec v1.4 (`docs/architecture.md` section 12).
+
+**Lab server setup (2026-12-09):**
+- **PostgreSQL** for RelayFlow runs and tests: Docker Compose is not installed on the server,
+  so the user started only the `postgres` service with an equivalent `docker run` (container
+  `relayflow-postgres`, image `postgres:17-alpine`, volume `relayflow_pgdata`, the
+  `docker/postgres-init` scripts, 127.0.0.1:5433). It has no restart policy (Compose has
+  none either): **after a reboot, start it again with `sudo docker start relayflow-postgres`.**
+  The `lab` user cannot use Docker itself; these commands need the user's `sudo`.
+- **Driver deviation.** Before this work the server ran with a half-applied driver upgrade
+  (packages 595.112.07 since 2026-12-04, kernel module still 595.99.02; `nvidia-smi` failed).
+  The user rebooted the server on 2026-12-09. Checked afterwards: kernel 6.8.0-147-generic,
+  NVIDIA kernel module and `nvidia-smi` 595.112.07, GPU idle. The stored research run this
+  work compares against (2026-10-29) ran on the same kernel with NVIDIA **595.99.02**
+  (package history and that boot's kernel log). So every real-model result from this branch
+  uses a newer NVIDIA driver (595.112.07) than the reference run; other system packages
+  (e.g. libc6) were also upgraded on 2026-12-09. llama.cpp build, model files and frozen
+  settings are unchanged (below).
+
+**Checked on the lab server, no GPU used (2026-12-09):**
+
+| Check | Result |
+|---|---|
+| ruff, mypy --strict, full pytest before any change (Linux, PostgreSQL 17.12 in the `docker run` container) | pass; 221 passed, 2 skipped (stack tests, opt-in) |
+| Research frozen files vs their recorded SHA-256 (question subset, item file, Ornith chat template, copied harness modules, llama.cpp commit `fb4b2737a` = b11349) | all match |
+| SHA-256 of the Ornith GGUF and both judge GGUFs (gpt-oss-20b, Qwen3.8-27B) vs their recorded hashes | all match (checked before the reboot) |
+| Bridge against the real harness: `hello`, `items` | imports run unchanged in the research Python 3.13; reported hashes equal the stored run's records; 250 items |
+| Adapter scoring of the stored 250 Ornith answers without judges vs the stored verdicts | identical for all 185 that need no judge (deterministic scorers, code sandbox, unscorable statuses); the 65 judged ones correctly `UNJUDGED` in this check |
+
+Not yet verified: a real model run through RelayFlow, the judges through RelayFlow, GPU
+usage, comparison with the stored run (next step, run report below once done).
+
+## Previous work: MCP verification (branch `feat/mcp-verification`): merged into `main` through PR #2
 
 Goal: confirm the benchmark MCP server works from Claude Code on Windows, with the fake
 benchmark only (Docker `bench` profile deliberately not used; lab server not touched).
