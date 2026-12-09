@@ -57,16 +57,17 @@ def recreate_database() -> str:
 def start(
     name: str, argv: list[str], env: dict[str, str], log_dir: Path
 ) -> subprocess.Popen[bytes]:
-    log = (log_dir / f"{name}.log").open("wb")
     flags = subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
-    return subprocess.Popen(
-        [sys.executable, *argv],
-        env=env,
-        stdout=log,
-        stderr=subprocess.STDOUT,
-        creationflags=flags,
-        start_new_session=sys.platform != "win32",
-    )
+    # The child inherits its own handle to the log; the parent's copy is closed here.
+    with (log_dir / f"{name}.log").open("wb") as log:
+        return subprocess.Popen(
+            [sys.executable, *argv],
+            env=env,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            creationflags=flags,
+            start_new_session=sys.platform != "win32",
+        )
 
 
 def stop(proc: subprocess.Popen[bytes]) -> None:
