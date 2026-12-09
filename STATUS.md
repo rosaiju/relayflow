@@ -2,7 +2,7 @@
 
 _Last updated: 2026-12-09._ Read this first when resuming work.
 
-## Current work: MCP verification (branch `feat/mcp-verification`, not pushed)
+## Current work: MCP verification (branch `feat/mcp-verification`, not pushed): done, awaiting review
 
 Goal: confirm the benchmark MCP server works from Claude Code on Windows, with the fake
 benchmark only (Docker `bench` profile deliberately not used; lab server not touched).
@@ -28,10 +28,31 @@ Bugs and setup problems found and fixed:
 3. README did not say that the same question set and models return the same run even
    after it finished or was cancelled (the spec did). Added.
 
-**Manual tests still to be done by the user (not yet performed):** call the four tools
-through natural-language prompts in a Claude Code session against the demo stack, with
-local gpu0 and scoring workers. Not verified at all yet: Claude Desktop config, the
-Docker `bench` profile.
+**Tool calls from a Claude Code session, done by Claude Code on 2026-12-09:** the four
+registered `relayflow-bench` MCP tools, called directly by the agent (no API calls,
+scripts or CLI in their place) against the demo Compose stack (API on 8000, demo
+database), with two local workers started for the test (`python -m relayflow.worker`:
+`gpu0`/`bench.generate` and `scoring`/`bench.score`, concurrency 1, fake models, data
+and specs from `benchmarks/fake`):
+
+| Check | Result |
+|---|---|
+| `start_run("fake-10", ["fake-small"])` | `created: true`, run `ada6e89b…` |
+| same call again | `created: false`, same run id (no duplicate) |
+| `run_status`, polled | `running` (model load 2.24 s shown) → `succeeded` in ~9 s: 10/10 done, 10 results stored, scores 5 correct, 3 incorrect, 2 pending; score step succeeded |
+| `list_runs(5)` | lists the run as `succeeded`, 10/10 steps |
+| `cancel_run` on the succeeded run | refused as a tool error ("already succeeded … Nothing was changed") |
+| `start_run("fake-10-crash", ["fake-large"])`, `cancel_run` once `run_status` showed 2 results stored and 1 step running | `cancelling`, kept 2 results, 1 step still running → `cancelled` ~3 s later with 3 results stored (the running step finished first and stored its one result, as documented); a second `cancel_run` was refused ("already cancelled") |
+| Read-only check of the demo database afterwards | run A 10 results, run B 3 results (fake/001, 004, 005), one per (model, item); run B tasks 3 succeeded, 8 cancelled (7 generation + score); `check_invariants`: no violations; worker logs had no errors |
+
+No bugs found in this pass. Observation, not changed (matches spec 12, "remaining = not
+yet succeeded, failed or cancelled"): `run_status` has no per-model `cancelled` count, so
+the cancelled run shows `total 10, done 3, failed 0, remaining 0` and the 7 cancelled
+steps are not visible in the numbers. Adding a `cancelled` field is the user's decision.
+The workers were stopped with a hard kill (`taskkill /T /F`, which also ended the fake
+model server); their `workers` rows stay `active` with a stale heartbeat, which the
+engine treats as unhealthy. Logs: `crash-runs/mcp-manual-20261209T145223Z/` (ignored by
+git). Not verified at all yet: Claude Desktop config, the Docker `bench` profile.
 
 ## Durable LLM benchmark runs: Steps 1-5 merged into `main` (2026-12-09)
 
