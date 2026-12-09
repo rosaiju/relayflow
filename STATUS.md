@@ -36,8 +36,41 @@ settings and compare with the stored run. Spec v1.4 (`docs/architecture.md` sect
 | Bridge against the real harness: `hello`, `items` | imports run unchanged in the research Python 3.13; reported hashes equal the stored run's records; 250 items |
 | Adapter scoring of the stored 250 Ornith answers without judges vs the stored verdicts | identical for all 185 that need no judge (deterministic scorers, code sandbox, unscorable statuses); the 65 judged ones correctly `UNJUDGED` in this check |
 
-Not yet verified: a real model run through RelayFlow, the judges through RelayFlow, GPU
-usage, comparison with the stored run (next step, run report below once done).
+**First real-model run through RelayFlow (lab server, RTX 4500 Ada, 2026-12-09, 17:05–17:44 UTC).**
+Ornith-1.5-35B-A3B on 30 questions of the frozen 250-question panel (GPQA 12, LiveCodeBench 4,
+SimpleQA 5, HLE 5, MuSR 2, CRUXEval 2), selected with `scripts/research_items.py --seed 20261209`;
+the paper's frozen settings via the research harness, nothing tuned; one worker holding `gpu0`
+and `scoring`, plus the scheduler. Compared with the stored research run on the same 30
+questions (full report with item ids: on the lab server, outside git):
+
+| | stored run (2026-10-29) | RelayFlow run |
+|---|---|---|
+| accuracy | 20/30 | 20/30 |
+| right/wrong verdicts changed | | 0 |
+| answers byte-identical to stored (reasoning + final) | | 30/30 |
+| statuses | 28 OK, 2 budget-truncated (1 loop, 1 answer allowance) | the same |
+| seconds per question, mean / median (generation) | 66.7 / 27.8 | 66.8 / 27.8 |
+| decode speed, median | 117.0 tok/s | 116.9 tok/s |
+| retries (harness) / RelayFlow attempts not succeeded | 0 | 0 / 0 (31 attempts: 30 + score) |
+| failures | 0 | 0 |
+| model load | 42/42 layers, 19,902.9 MiB, KV 307.19 MiB | identical (plus 88 s full GGUF SHA-256 check) |
+| GPU telemetry, generation (5 s samples) | 2,915 samples, max 20,632 MiB, util median 93 %, max 77 °C | 398 samples, 0 errors, max 20,616 MiB, util median 92 %, max 77 °C, power median 151 W |
+| run time | | 38.7 min (generation 35.1, judging + scoring 3.6) |
+
+- Judges: both judges' labels identical to the stored ones on all 9 judged answers; the
+  Qwen3.8-27B judge's text is identical 9/9, but **gpt-oss-20b's judge text differs on 8/9**
+  (same request, temperature 0, same seed; labels unchanged). Cause not determined; a driver
+  JIT is unlikely (the CUDA library has native sm_89 code for all kernels). Finding out needs
+  another judge run, not started (needs the user's approval).
+- Deviations from the stored run: NVIDIA driver 595.112.07 (was 595.99.02), llama-server port
+  8191 (was 8184), RelayFlow's shuffled question order (each request starts from scratch), and
+  only these 30 answers judged in the judge session.
+- `nvidia-smi` showed only the frozen llama-server on the GPU during generation; the scorer
+  unloaded Ornith before the judges loaded; no GPU process was left afterwards.
+- Not tested on real hardware: a crash or restart in the middle of a real run (crash
+  recovery is only tested with the fake model), more than one model per run, other models,
+  the API/MCP path and dashboard with the research backend (the run was submitted with
+  `python -m relayflow.bench submit`).
 
 ## Previous work: MCP verification (branch `feat/mcp-verification`): merged into `main` through PR #2
 
