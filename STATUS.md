@@ -2,6 +2,37 @@
 
 _Last updated: 2026-12-09._ Read this first when resuming work.
 
+## Current work: MCP verification (branch `feat/mcp-verification`, not pushed)
+
+Goal: confirm the benchmark MCP server works from Claude Code on Windows, with the fake
+benchmark only (Docker `bench` profile deliberately not used; lab server not touched).
+
+**Automated checks, done by Claude Code on 2026-12-09 (Windows 11, PowerShell 5.1, Claude
+Code 2.1.340, uv 0.11.3, mcp 2.3.0):**
+
+| Check | Result |
+|---|---|
+| README's `claude mcp add relayflow-bench -e RELAYFLOW_API_URL=http://127.0.0.1:8000 -- uv --directory "$PWD" run python -m relayflow.bench.mcp_server`, run in Windows PowerShell 5.1 | works as written: `--` reaches `claude.exe`; stored in local scope (`~/.claude.json`, not in the repo) |
+| `claude mcp get relayflow-bench` / `claude mcp list` | `Connected` (Claude Code starts the server and completes the MCP handshake) |
+| `scripts/mcp_smoke.py` (new): MCP client over stdio → server launched with the same `uv --directory` command → own API on 8011 → own database → real scheduler, gpu0 and scoring workers, fake models | 12/12 checks passed: four tools listed; `start_run` creates, repeats return the same run, unknown set is a tool error; `run_status` followed run A to `succeeded`, 10/10 results; `list_runs` includes it; `cancel_run` refuses the finished run; run B cancelled mid-run, ended `cancelled` with 1 result kept; restarting B returns the cancelled run; no invariant violations |
+| ruff, mypy --strict, pytest before each commit | pass; 221 passed, 2 skipped (stack tests, opt-in) |
+
+Bugs and setup problems found and fixed:
+1. `pyproject.toml` allowed `mcp>=1.20`, but the server imports `mcp.server.mcpserver`,
+   which 1.x lacks (checked: 1.26.0 fails to import, 2.0.0 works). Now `mcp>=2.0,<3`.
+   The lock already pinned 2.3.0, so lock-based installs were not affected.
+2. The local demo stack's `api` container dated from 2026-11-20, before the `/bench` mount
+   and `RELAYFLOW_BENCH_*` settings, so `start_run` could not have worked against it.
+   Recreated with `docker compose up -d --build api` (and the scheduler); README now says
+   so. `mocknotify` was crash-looping because `mocknotify-db` was not running; started.
+3. README did not say that the same question set and models return the same run even
+   after it finished or was cancelled (the spec did). Added.
+
+**Manual tests still to be done by the user (not yet performed):** call the four tools
+through natural-language prompts in a Claude Code session against the demo stack, with
+local gpu0 and scoring workers. Not verified at all yet: Claude Desktop config, the
+Docker `bench` profile.
+
 ## Durable LLM benchmark runs: Steps 1-5 merged into `main` (2026-12-09)
 
 The user lifted the feature freeze on 2026-11-18 to run their LLM benchmarks (the research
