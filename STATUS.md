@@ -1,15 +1,25 @@
 # RelayFlow status
 
-_Last updated: 2026-11-20._ Read this first when resuming work.
+_Last updated: 2026-12-09._ Read this first when resuming work.
 
-## Current work: durable LLM benchmark runs (branch `feat/benchmark-runner`, local only)
+## Durable LLM benchmark runs: Steps 1-5 merged into `main` (2026-12-09)
 
 The user lifted the feature freeze on 2026-11-18 to run their LLM benchmarks (the research
 repo `rosaiju/morgan-research-advisory`) durably on the lab GPU server. Plan: Step 1
 benchmark workflow → Step 2 crash testing → Step 3 dashboard view → Step 4 MCP server →
 Step 5 README. Each step is reviewed by the user before anything is pushed.
 
-**Step 1 (benchmark workflow): done locally, not pushed, awaiting review.** Spec v1.3
+**Merged.** `feat/benchmark-runner` was pushed on 2026-12-09 and merged into `main` through
+PR #1 (https://github.com/rosaiju/relayflow/pull/1) with a merge commit (`284542b`), at the
+user's request. Before merging: a scan of every commit on the branch found no lab-server
+IP, API keys, tokens or real benchmark data (only the local Postgres placeholder password
+and the synthetic `benchmarks/fake/` fixtures); `check_no_benchmark_data.py` passed; the
+branch had no conflicts with `main`; local pytest 221 passed, 2 skipped (stack tests,
+opt-in); and the PR's GitHub Actions CI passed (backend, frontend, browser e2e +
+crash-recovery demo). Still not done: nothing has run on the lab server or with a real
+model. The step notes below are kept as recorded at the time.
+
+**Step 1 (benchmark workflow): done, merged 2026-12-09.** Spec v1.3
 (`docs/architecture.md` section 12 and the changelog). Verified on Windows 11 + Docker
 Desktop on 2026-11-18:
 
@@ -38,7 +48,7 @@ Not yet done or verified:
 - Whether llama.cpp with a fixed seed reproduces identical text after a restart is
   unmeasured (Step 2 will measure it; the fake model is deterministic by construction).
 
-**Step 2 (crash testing): done locally, not pushed, awaiting review.**
+**Step 2 (crash testing): done, merged 2026-12-09.**
 `scripts/crash_test.py` runs an uninterrupted baseline, then one trial per seed with
 random hard kills (GPU worker, scoring worker, scheduler) and simulated reboots (every
 process and model server killed, PostgreSQL SIGKILLed with `docker kill`) in a disposable
@@ -50,7 +60,7 @@ violations, no model server left running. Full numbers: `benchmarks/crash_result
 - Harness bug found and fixed before the measured run: its process scan matched its own
   PowerShell command line (it counted itself as a leftover model server).
 
-**Step 3 (dashboard view): done locally, not pushed, awaiting review.** `d80e8fb`
+**Step 3 (dashboard view): done, merged 2026-12-09.** `d80e8fb`
 (status, API, spec), `37a7f3a` (dashboard). `GET /api/bench/runs[/{id}]` and the
 Benchmarks page (`/bench`): per model done/failed/running/remaining and mean measured
 seconds per item; per resource the healthy worker holding it, the run's last model load,
@@ -70,7 +80,9 @@ triggered, so the estimate runs high while a model has few results: 60.3 s shown
 `fake-large` had 1 result, 29.6 s actual (the other 9 items averaged 3.25 s). Documented
 on the page and in the spec; a fix is the user's decision.
 
-**Step 5 (README + Compose `bench` profile): committed 2026-12-09.** README covers the
+**Step 4 (benchmark API + MCP server): done, merged 2026-12-09.** `2716381` (`POST /api/bench/runs`), `578f303` (MCP server); covered by `tests/integration/test_mcp_server.py` in the test runs below.
+
+**Step 5 (README + Compose `bench` profile): done, merged 2026-12-09.** README covers the
 benchmark runner, the crash results (table copied unchanged from
 `benchmarks/crash_results.md`, checked with `diff`; fake model only), running it, the
 dashboard and the MCP server. `docker-compose.yml` adds the opt-in `bench` profile
