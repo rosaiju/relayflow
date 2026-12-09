@@ -53,7 +53,7 @@ questions (full report with item ids: on the lab server, outside git):
 | decode speed, median | 117.0 tok/s | 116.9 tok/s |
 | retries (harness) / RelayFlow attempts not succeeded | 0 | 0 / 0 (31 attempts: 30 + score) |
 | failures | 0 | 0 |
-| model load | 42/42 layers, 19,902.9 MiB, KV 307.19 MiB | identical (plus 88 s full GGUF SHA-256 check) |
+| model load | 42/42 layers, 19,902.9 MiB, KV 307.19 MiB; llama-server load 5.52 s | identical layout; llama-server load 5.03 s; whole load step 93.7 s including the bridge start and a full GGUF SHA-256 check |
 | GPU telemetry, generation (5 s samples) | 2,915 samples, max 20,632 MiB, util median 93 %, max 77 °C | 398 samples, 0 errors, max 20,616 MiB, util median 92 %, max 77 °C, power median 151 W |
 | run time | | 38.7 min (generation 35.1, judging + scoring 3.6) |
 
