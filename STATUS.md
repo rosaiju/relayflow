@@ -42,7 +42,7 @@ and specs from `benchmarks/fake`):
 | `run_status`, polled | `running` (model load 2.24 s shown) → `succeeded` in ~9 s: 10/10 done, 10 results stored, scores 5 correct, 3 incorrect, 2 pending; score step succeeded |
 | `list_runs(5)` | lists the run as `succeeded`, 10/10 steps |
 | `cancel_run` on the succeeded run | refused as a tool error ("already succeeded … Nothing was changed") |
-| `start_run("fake-10-crash", ["fake-large"])`, `cancel_run` once `run_status` showed 2 results stored and 1 step running | `cancelling`, kept 2 results, 1 step still running → `cancelled` ~3 s later with 3 results stored (the running step finished first and stored its one result, as documented); a second `cancel_run` was refused ("already cancelled") |
+| `start_run("fake-10-crash", ["fake-large"])`, `cancel_run` once `run_status` showed 2 results stored and 1 step running | `cancelling`, kept 2 results, 1 step still running → `cancelled` at 14:53:16.5 UTC (the last `run_status` before the cancel read the clock at 14:53:13.0, so at most 3.5 s after it) with 3 results stored (the running step finished first and stored its one result, as documented); a second `cancel_run` was refused ("already cancelled") |
 | Read-only check of the demo database afterwards | run A 10 results, run B 3 results (fake/001, 004, 005), one per (model, item); run B tasks 3 succeeded, 8 cancelled (7 generation + score); `check_invariants`: no violations; worker logs had no errors |
 
 No bugs found in this pass. Observation, not changed (matches spec 12, "remaining = not
@@ -50,9 +50,29 @@ yet succeeded, failed or cancelled"): `run_status` has no per-model `cancelled` 
 the cancelled run shows `total 10, done 3, failed 0, remaining 0` and the 7 cancelled
 steps are not visible in the numbers. Adding a `cancelled` field is the user's decision.
 The workers were stopped with a hard kill (`taskkill /T /F`, which also ended the fake
-model server); their `workers` rows stay `active` with a stale heartbeat, which the
-engine treats as unhealthy. Logs: `crash-runs/mcp-manual-20261209T145223Z/` (ignored by
-git). Not verified at all yet: Claude Desktop config, the Docker `bench` profile.
+model server); their `workers` rows stay `active` with a stale heartbeat, and
+`GET /api/workers` reports both `healthy: false`. Logs:
+`crash-runs/mcp-manual-20261209T145223Z/` (ignored by git). Not verified at all yet:
+Claude Desktop config, the Docker `bench` profile.
+
+**Scores of the successful run (5 correct, 3 incorrect, 2 pending) are expected, not a
+scoring bug.** Checked 2026-12-09: `fake/004` and `fake/009` are `fake_student` items,
+which the spec's `pending_benchmarks` leaves at `PENDING_SCORING` by design (student
+questions need a sandbox). The fake model answers wrong on purpose when a hash of (model,
+item, seed) is at or above its `skill` (60 for `fake-small`). Recomputing `fake_answer`
+with the run's seed (20260929) reproduced all 10 stored answers exactly, and comparing
+them with `fake_key.json` by hand gives the same verdicts as the stored scores: 001, 003,
+007, 008, 010 correct; 002 (65 vs 58), 005 (182 vs 175), 006 (109 vs 106) incorrect.
+
+**Pre-merge review of the branch (2026-12-09):** diff against `main` read in full
+(CLAUDE.md, README, STATUS, `pyproject.toml`, `uv.lock`, `scripts/mcp_smoke.py`). README
+claims checked against code: the "disabled on this API" message (`api/app.py`), one run
+per model choice and no restart after cancel (`bench/spec.py`, idempotency key per model
+choice). Scan of the whole branch diff: no IP other than 127.0.0.1, no email, personal
+path or name, no keys or tokens (only the existing local Postgres placeholder
+`relayflow:relayflow`); `check_no_benchmark_data.py --tree HEAD` clean; commits authored
+with the noreply address. Fixed: `mcp_smoke.py` kept the parent's handle to each process
+log open (closed now; smoke test rerun, 12/12 passed, no processes left).
 
 ## Durable LLM benchmark runs: Steps 1-5 merged into `main` (2026-12-09)
 
