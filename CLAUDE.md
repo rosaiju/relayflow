@@ -6,8 +6,12 @@ dashboard. Not production software. Read `STATUS.md` first, then
 
 ## Scope
 - Feature freeze (2026-10-01) **lifted by the user on 2026-11-18** for benchmark runs
-  (spec v1.3, section 12), on branch `feat/benchmark-runner`. Work one step at a time; the
-  user reviews each step before anything is pushed. Never push without their approval.
+  (spec v1.3, section 12). That work (`feat/benchmark-runner`, Steps 1-5) was merged into
+  `main` on 2026-12-09 (PR #1). Work one step at a time; the user reviews each step before
+  anything is pushed. Never push without their approval.
+- **Branches:** `main` is the base branch. Start new work on a new feature branch created
+  from an up-to-date `main` (`git switch main; git pull; git switch -c feat/<name>`), never
+  on `main` itself or on the old `feat/benchmark-runner`.
 - **Benchmark data never enters git**: no questions, answer keys or model outputs
   (`scripts/check_no_benchmark_data.py`; hooks via `git config core.hooksPath .githooks`).
   Only the synthetic `benchmarks/fake/` fixtures (ids `fake/...`) are committed.
@@ -43,7 +47,8 @@ database volume. (The stack tests' `down -v` is scoped to `-p relayflow-stacktes
 ## Commit and push rules
 - Commit each meaningful, verified change with a descriptive message. Push only after the
   user has reviewed it (see Scope).
-- `main` must stay coherent (tests/lint pass). Unfinished work goes on a branch.
+- `main` must stay coherent (tests/lint pass). Unfinished work goes on a feature branch made
+  from `main`.
 - Review staged files for credentials, private data, databases, `node_modules`,
   build output, and binaries before committing.
 - Never rewrite history, change commit dates, create empty commits, or change
