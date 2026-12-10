@@ -1,6 +1,6 @@
 # RelayFlow status
 
-_Last updated: 2026-12-09._ Read this first when resuming work.
+_Last updated: 2026-12-10._ Read this first when resuming work.
 
 ## Current work: real LLM integration (branch `feat/real-llm-integration`, from `main` at `3976048`, not pushed)
 
@@ -57,11 +57,8 @@ questions (full report with item ids: on the lab server, outside git):
 | GPU telemetry, generation (5 s samples) | 2,915 samples, max 20,632 MiB, util median 93 %, max 77 °C | 398 samples, 0 errors, max 20,616 MiB, util median 92 %, max 77 °C, power median 151 W |
 | run time | | 38.7 min (generation 35.1, judging + scoring 3.6) |
 
-- Judges: both judges' labels identical to the stored ones on all 9 judged answers; the
-  Qwen3.8-27B judge's text is identical 9/9, but **gpt-oss-20b's judge text differs on 8/9**
-  (same request, temperature 0, same seed; labels unchanged). Cause not determined; a driver
-  JIT is unlikely (the CUDA library has native sm_89 code for all kernels). Finding out needs
-  another judge run, not started (needs the user's approval).
+- Judges: both judges' labels identical to the stored ones on all 9 judged answers, and the
+  Qwen3.8-27B judge's text is identical 9/9. gpt-oss-20b's text differs: see the open question.
 - Deviations from the stored run: NVIDIA driver 595.112.07 (was 595.99.02), llama-server port
   8191 (was 8184), RelayFlow's shuffled question order (each request starts from scratch), and
   only these 30 answers judged in the judge session.
@@ -71,6 +68,20 @@ questions (full report with item ids: on the lab server, outside git):
   recovery is only tested with the fake model), more than one model per run, other models,
   the API/MCP path and dashboard with the research backend (the run was submitted with
   `python -m relayflow.bench submit`).
+
+**Open question (user decision 2026-12-10: not investigated for now).** gpt-oss-20b as judge:
+same verdicts as the stored run on 9/9 answers, but its reasoning text differed on 8/9 (same
+request payload, temperature 0, same seed). Cause unknown. Ruled out so far: driver JIT
+recompilation (the llama.cpp CUDA library has native sm_89 code for all its kernels). Not
+checked: whether gpt-oss-20b gives identical text run to run on this build, and whether it
+depends on what the server processed before. Answering it needs another judge run, which the
+user has deferred.
+
+**Inkling 2 Mini compatibility (2026-12-10, desk check only, approved by the user).** Sources and
+llama.cpp code read, nothing downloaded or built, no GPU used. Result (full report on the lab
+server, outside git): neither b11349 nor b11454 supports the model (`inkling2_loop`
+architecture, first in b12600); the KV cache at 23,552 tokens with q8_0 was calculated, not
+measured. Waiting for the user's decision on build, GGUF and protocol questions.
 
 ## Previous work: MCP verification (branch `feat/mcp-verification`): merged into `main` through PR #2
 
