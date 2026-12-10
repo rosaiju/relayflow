@@ -71,10 +71,11 @@ questions (full report with item ids: on the lab server, outside git):
 
 **Open question (user decision 2026-12-10: not investigated for now).** gpt-oss-20b as judge:
 same verdicts as the stored run on 9/9 answers, but its reasoning text differed on 8/9 (same
-request payload, temperature 0, same seed). Cause unknown. Ruled out so far: driver JIT
-recompilation (the llama.cpp CUDA library has native sm_89 code for all its kernels). Not
-checked: whether gpt-oss-20b gives identical text run to run on this build, and whether it
-depends on what the server processed before. Answering it needs another judge run, which the
+request payload, temperature 0, same seed). Cause unknown. Unlikely: JIT recompilation of
+the GPU code at load (the llama.cpp CUDA library has native sm_89 code for all its kernels).
+Still possible: the newer driver itself, and anything else that changed on the server since
+the stored run. Not checked: whether gpt-oss-20b gives identical text run to run on this
+build, and whether it depends on what the server processed before. Answering it needs another judge run, which the
 user has deferred.
 
 **Inkling 2 Mini compatibility (2026-12-10, desk check only, approved by the user).** Sources and
