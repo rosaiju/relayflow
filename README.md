@@ -378,8 +378,8 @@ claim/cancel deadlock, which is now fixed (see [docs/spec-review.md](docs/spec-r
 ## Documentation
 
 [Architecture & spec](docs/architecture.md) · [Correctness map](docs/correctness.md) ·
-[Spec review](docs/spec-review.md) · [Learning guide](docs/learning-guide.md) ·
-[Interview guide](docs/interview-guide.md) · [Benchmarks](BENCHMARKS.md) · [Status](STATUS.md)
+[Spec review](docs/spec-review.md) ·
+[Benchmarks](BENCHMARKS.md) · [Status](STATUS.md)
 
 ## Credits
 
