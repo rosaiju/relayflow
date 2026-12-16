@@ -46,6 +46,13 @@ class Settings(BaseSettings):
     bench_spec_dir: str = ""
     # Where the MCP server (relayflow.bench.mcp_server) reaches the RelayFlow API.
     api_url: str = "http://127.0.0.1:8000"
+    # Spec 1.4: the research harness on this host, for the "research" backend and scorer
+    # (relayflow.bench.research). Its own interpreter, the directory of its runner
+    # modules (called where they live, never copied), and a work directory for server
+    # logs, GPU telemetry and judge outputs. All outside the repository.
+    research_python: str = ""
+    research_code_dir: str = ""
+    research_work_dir: str = ""
 
     @property
     def worker_resource_list(self) -> list[str]:

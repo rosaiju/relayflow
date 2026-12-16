@@ -88,10 +88,50 @@ again. RelayFlow turns it into a workflow instead (spec:
   questions, answer keys and model outputs from commits. Only the synthetic
   `benchmarks/fake/` fixtures are in the repository.
 
-The built-in backend is a **fake model**: a separate server process per loaded model
-that imitates load time, per-question time, GPU memory and deterministic answers. It is
-not a GPU and not llama.cpp. Real backends and scorers plug in from a module outside
-this repository; none has been run yet.
+The built-in backend for local tests is a **fake model**: a separate server process per
+loaded model that imitates load time, per-question time, GPU memory and deterministic
+answers. It is not a GPU and not llama.cpp.
+
+For real models there is the **research backend and scorer** (`relayflow.bench.research`,
+spec 12, 1.4). It runs an existing research harness (llama.cpp servers, its frozen
+prompts, settings, scorers and LLM judges) from where it lives on the GPU host, in that
+project's own Python, through a small bridge process. RelayFlow never copies or imports
+the research code; it adds the durable parts: one task per question, each answer stored
+once, retries when a process dies, and progress. Configure it on the worker with
+`RELAYFLOW_TASK_MODULES=relayflow.bench.research` and `RELAYFLOW_RESEARCH_PYTHON`,
+`RELAYFLOW_RESEARCH_CODE_DIR`, `RELAYFLOW_RESEARCH_WORK_DIR`; questions are chosen with
+`scripts/research_items.py` (ids only). One real model has been run so far: see
+[Real model run](#real-model-run) below and [STATUS.md](STATUS.md).
+
+### Real model run
+
+RelayFlow has run a real model once, as a small check. On 2026-12-09 it ran the open-weight
+model Ornith-1.5-35B-A3B with llama.cpp on one GPU, through the research backend, on 30
+questions from the research project's benchmark panel. The research project's frozen settings
+were used unchanged. The research project's own runner had answered and scored the same 30
+questions before, so the two runs can be compared:
+
+| | research run | RelayFlow run |
+|---|---|---|
+| correct answers | 20/30 | 20/30 |
+| answers identical to the research run, character for character | | 30/30 |
+| mean seconds per question | 66.7 | 66.8 |
+| retries | 0 | 0 |
+| failures | 0 | 0 |
+
+In plain words: running the benchmark as a durable workflow did not change the results. It
+gave the same answers in about the same time.
+
+Limits:
+- It was a small check: one model, 30 questions, one run.
+- Nothing crashed during it, so recovery from a crash has not been tested with a real model.
+  The crash test below (21 crashes) used the fake model.
+- Some of Ornith's answers are graded by LLM judges. gpt-oss-20b was one of these judges: it
+  graded answers and was not itself a model being benchmarked. As a judge it gave the same
+  verdicts as in the research run on 9/9 answers, but its reasoning text differed on 8/9. The
+  cause is unknown.
+- The settings that differed from the research run, and what is still untested, are in
+  [STATUS.md](STATUS.md).
 
 ### Crash test results (fake model, not a real one)
 
@@ -101,8 +141,8 @@ moments: the GPU worker, the scoring worker, the scheduler, or everything at onc
 including PostgreSQL (a simulated reboot). The table below is copied unchanged from
 [benchmarks/crash_results.md](benchmarks/crash_results.md), measured 2026-11-19 (UTC)
 on Windows 11 with PostgreSQL 17. **Every trial used the fake model** (2 fake models x
-10 synthetic questions, real processes); nothing has run on a real GPU or with a real
-model yet.
+10 synthetic questions, real processes). The one [real model run](#real-model-run) so far
+had no crashes, so crash recovery has not been tested with a real model.
 
 | | baseline | seed 1 | seed 2 | seed 3 |
 |---|---|---|---|---|
@@ -136,9 +176,12 @@ baseline. These are seconds of the fake model on a laptop, not GPU-hours.
 In seed 2 one step was hit by enough crashes to use up its 3 attempts: a lost worker
 counts as an attempt. The run ended `failed`, the harness retried it (only that step
 and scoring re-ran), and the final results still matched the baseline. The record's
-limitations apply: real GPU cost is unmeasured (TODO), whether llama.cpp with a fixed
-seed gives identical text after a restart is unmeasured (TODO), and a process kill is
-not a power cut.
+limitations still apply: the GPU time a crash costs is unmeasured (TODO), whether llama.cpp
+with a fixed seed gives identical text after a crash is unmeasured (TODO), and a process kill
+is not a power cut. The real model run is related evidence, not a crash test: with the same
+seeds, Ornith repeated the research run's answers exactly in a new llama.cpp server process
+(30/30), but the reasoning text of gpt-oss-20b, used as a judge grading those answers (not
+benchmarked itself), did not repeat (8/9 differed).
 
 ## Architecture
 

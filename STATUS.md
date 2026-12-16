@@ -1,8 +1,90 @@
 # RelayFlow status
 
-_Last updated: 2026-12-09._ Read this first when resuming work.
+_Last updated: 2026-12-10._ Read this first when resuming work.
 
-## Current work: MCP verification (branch `feat/mcp-verification`, not pushed): done, awaiting review
+## Current work: real LLM integration (branch `feat/real-llm-integration`, from `main` at `3976048`, not pushed)
+
+Goal (user, 2026-12-09): replace the fake model with the real research backend and scoring
+on the lab GPU server (RTX 4500 Ada), calling the research code where it lives on the server
+(not copied here), then run Ornith-1.5-35B-A3B on 30 panel questions with the frozen
+settings and compare with the stored run. Spec v1.4 (`docs/architecture.md` section 12).
+
+**Lab server setup (2026-12-09):**
+- **PostgreSQL** for RelayFlow runs and tests: Docker Compose is not installed on the server,
+  so the user started only the `postgres` service with an equivalent `docker run` (container
+  `relayflow-postgres`, image `postgres:17-alpine`, volume `relayflow_pgdata`, the
+  `docker/postgres-init` scripts, 127.0.0.1:5433). It has no restart policy (Compose has
+  none either): **after a reboot, start it again with `sudo docker start relayflow-postgres`.**
+  The `lab` user cannot use Docker itself; these commands need the user's `sudo`.
+- **Driver deviation.** Before this work the server ran with a half-applied driver upgrade
+  (packages 595.112.07 since 2026-12-04, kernel module still 595.99.02; `nvidia-smi` failed).
+  The user rebooted the server on 2026-12-09. Checked afterwards: kernel 6.8.0-147-generic,
+  NVIDIA kernel module and `nvidia-smi` 595.112.07, GPU idle. The stored research run this
+  work compares against (2026-10-29) ran on the same kernel with NVIDIA **595.99.02**
+  (package history and that boot's kernel log). So every real-model result from this branch
+  uses a newer NVIDIA driver (595.112.07) than the reference run; other system packages
+  (e.g. libc6) were also upgraded on 2026-12-09. llama.cpp build, model files and frozen
+  settings are unchanged (below).
+
+**Checked on the lab server, no GPU used (2026-12-09):**
+
+| Check | Result |
+|---|---|
+| ruff, mypy --strict, full pytest before any change (Linux, PostgreSQL 17.12 in the `docker run` container) | pass; 221 passed, 2 skipped (stack tests, opt-in) |
+| Research frozen files vs their recorded SHA-256 (question subset, item file, Ornith chat template, copied harness modules, llama.cpp commit `fb4b2737a` = b11349) | all match |
+| SHA-256 of the Ornith GGUF and both judge GGUFs (gpt-oss-20b, Qwen3.8-27B) vs their recorded hashes | all match (checked before the reboot) |
+| Bridge against the real harness: `hello`, `items` | imports run unchanged in the research Python 3.13; reported hashes equal the stored run's records; 250 items |
+| Adapter scoring of the stored 250 Ornith answers without judges vs the stored verdicts | identical for all 185 that need no judge (deterministic scorers, code sandbox, unscorable statuses); the 65 judged ones correctly `UNJUDGED` in this check |
+
+**First real-model run through RelayFlow (lab server, RTX 4500 Ada, 2026-12-09, 17:05–17:44 UTC).**
+Ornith-1.5-35B-A3B on 30 questions of the frozen 250-question panel (GPQA 12, LiveCodeBench 4,
+SimpleQA 5, HLE 5, MuSR 2, CRUXEval 2), selected with `scripts/research_items.py --seed 20261209`;
+the paper's frozen settings via the research harness, nothing tuned; one worker holding `gpu0`
+and `scoring`, plus the scheduler. Compared with the stored research run on the same 30
+questions (full report with item ids: on the lab server, outside git):
+
+| | stored run (2026-10-29) | RelayFlow run |
+|---|---|---|
+| accuracy | 20/30 | 20/30 |
+| right/wrong verdicts changed | | 0 |
+| answers byte-identical to stored (reasoning + final) | | 30/30 |
+| statuses | 28 OK, 2 budget-truncated (1 loop, 1 answer allowance) | the same |
+| seconds per question, mean / median (generation) | 66.7 / 27.8 | 66.8 / 27.8 |
+| decode speed, median | 117.0 tok/s | 116.9 tok/s |
+| retries (harness) / RelayFlow attempts not succeeded | 0 | 0 / 0 (31 attempts: 30 + score) |
+| failures | 0 | 0 |
+| model load | 42/42 layers, 19,902.9 MiB, KV 307.19 MiB; llama-server load 5.52 s | identical layout; llama-server load 5.03 s; whole load step 93.7 s including the bridge start and a full GGUF SHA-256 check |
+| GPU telemetry, generation (5 s samples) | 2,915 samples, max 20,632 MiB, util median 93 %, max 77 °C | 398 samples, 0 errors, max 20,616 MiB, util median 92 %, max 77 °C, power median 151 W |
+| run time | | 38.7 min (generation 35.1, judging + scoring 3.6) |
+
+- Judges: both judges' labels identical to the stored ones on all 9 judged answers, and the
+  Qwen3.8-27B judge's text is identical 9/9. gpt-oss-20b's text differs: see the open question.
+- Deviations from the stored run: NVIDIA driver 595.112.07 (was 595.99.02), llama-server port
+  8191 (was 8184), RelayFlow's shuffled question order (each request starts from scratch), and
+  only these 30 answers judged in the judge session.
+- `nvidia-smi` showed only the frozen llama-server on the GPU during generation; the scorer
+  unloaded Ornith before the judges loaded; no GPU process was left afterwards.
+- Not tested on real hardware: a crash or restart in the middle of a real run (crash
+  recovery is only tested with the fake model), more than one model per run, other models,
+  the API/MCP path and dashboard with the research backend (the run was submitted with
+  `python -m relayflow.bench submit`).
+
+**Open question (user decision 2026-12-10: not investigated for now).** gpt-oss-20b as judge:
+same verdicts as the stored run on 9/9 answers, but its reasoning text differed on 8/9 (same
+request payload, temperature 0, same seed). Cause unknown. Unlikely: JIT recompilation of
+the GPU code at load (the llama.cpp CUDA library has native sm_89 code for all its kernels).
+Still possible: the newer driver itself, and anything else that changed on the server since
+the stored run. Not checked: whether gpt-oss-20b gives identical text run to run on this
+build, and whether it depends on what the server processed before. Answering it needs another judge run, which the
+user has deferred.
+
+**Inkling 2 Mini compatibility (2026-12-10, desk check only, approved by the user).** Sources and
+llama.cpp code read, nothing downloaded or built, no GPU used. Result (full report on the lab
+server, outside git): neither b11349 nor b11454 supports the model (`inkling2_loop`
+architecture, first in b12600); the KV cache at 23,552 tokens with q8_0 was calculated, not
+measured. Waiting for the user's decision on build, GGUF and protocol questions.
+
+## Previous work: MCP verification (branch `feat/mcp-verification`): merged into `main` through PR #2
 
 Goal: confirm the benchmark MCP server works from Claude Code on Windows, with the fake
 benchmark only (Docker `bench` profile deliberately not used; lab server not touched).

@@ -152,6 +152,28 @@ class ModelHost:
                 self._users -= 1
                 self._cond.notify_all()
 
+    @contextmanager
+    def exclusive(self, ctx: TaskContext) -> Iterator[None]:
+        """Unload the current model and keep the resource free while the block runs: no
+        slot can load or use a model until it ends (e.g. a scorer whose judges need this
+        GPU). Waits until no slot is using the current model."""
+        with self._cond:
+            while True:
+                ctx.check()
+                if not self._loading and self._users == 0:
+                    self._loading = True
+                    old, self._backend, self._key = self._backend, None, None
+                    break
+                self._cond.wait(0.2)
+        try:
+            if old is not None:
+                old.unload()
+            yield
+        finally:
+            with self._cond:
+                self._loading = False
+                self._cond.notify_all()
+
     def shutdown(self) -> None:
         with self._cond:
             deadline = time.monotonic() + 30

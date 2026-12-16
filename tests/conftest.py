@@ -2,8 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
+import sys
 from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
 
 import pytest
 from sqlalchemy import Engine, create_engine, text
@@ -80,3 +85,74 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
         fixtures = getattr(item, "fixturenames", ())
         if {"engine", "api_client", "db_url", "_migrated"} & set(fixtures):
             item.add_marker(pytest.mark.integration)
+
+
+# ---------------------------------------------------------------- fake research harness
+
+FAKE_RESEARCH_CODE = Path(__file__).resolve().parent / "fixtures" / "fake_research"
+
+
+class FakeResearch:
+    """A data folder for tests/fixtures/fake_research plus the settings pointing at it."""
+
+    def __init__(self, root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.root = root
+        self.monkeypatch = monkeypatch
+        self.bin = root / "bin"
+        self.bin.mkdir(parents=True)
+        self.work = root / "work"
+        _script(self.bin / "llama-server", 'echo "version: 1 (fake)"')
+        _script(
+            self.bin / "nvidia-smi",
+            'if [ -n "$FAKE_NVSMI_FAIL" ]; then echo "Failed to initialize NVML"; exit 9; fi\n'
+            'echo "Fake GPU, 1.0"',
+        )
+        gguf = root / "model.gguf"
+        gguf.write_bytes(b"fake weights")
+        template = root / "template.jinja"
+        template.write_text("{{ messages }}")
+        self.registry = {
+            "models": {
+                "fake-model": {
+                    "status": "ready",
+                    "gguf_path": str(gguf),
+                    "gguf_size": gguf.stat().st_size,
+                    "gguf_sha256": hashlib.sha256(gguf.read_bytes()).hexdigest(),
+                    "template_path": str(template),
+                    "llama_bin_dir": str(self.bin),
+                    "llama_build": "fake-b1",
+                    "n_ctx": 1024,
+                }
+            }
+        }
+        self.write([])
+        monkeypatch.setenv("FAKE_RESEARCH_ROOT", str(root))
+        monkeypatch.setenv("PATH", f"{self.bin}{os.pathsep}{os.environ['PATH']}")
+        monkeypatch.setenv("RELAYFLOW_RESEARCH_PYTHON", sys.executable)
+        monkeypatch.setenv("RELAYFLOW_RESEARCH_CODE_DIR", str(FAKE_RESEARCH_CODE))
+        monkeypatch.setenv("RELAYFLOW_RESEARCH_WORK_DIR", str(self.work))
+
+    def write(self, items: list[dict[str, Any]]) -> None:
+        (self.root / "items.jsonl").write_text("".join(json.dumps(i) + "\n" for i in items))
+        (self.root / "subset.json").write_text(
+            json.dumps({"item_ids": [i["item_id"] for i in items]})
+        )
+        (self.root / "registry.json").write_text(json.dumps(self.registry))
+
+    def sha(self, name: str) -> str:
+        return hashlib.sha256((self.root / name).read_bytes()).hexdigest()
+
+
+def _script(path: Path, body: str) -> None:
+    path.write_text(f"#!/bin/sh\n{body}\n")
+    path.chmod(0o755)
+
+
+@pytest.fixture
+def fake_research(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeResearch]:
+    from relayflow.config import get_settings
+
+    research = FakeResearch(tmp_path / "research", monkeypatch)
+    get_settings.cache_clear()
+    yield research
+    get_settings.cache_clear()
