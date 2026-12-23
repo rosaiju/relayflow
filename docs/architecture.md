@@ -1,6 +1,6 @@
 # RelayFlow architecture and specification
 
-Version 1.4. This document is the agreed contract for the engine, the API, the
+Version 1.5. This document is the agreed contract for the engine, the API, the
 tests, and the dashboard. If code disagrees with this document, one of them is a
 bug; fix the code or amend this document deliberately (and note it in the
 changelog at the bottom).
@@ -33,7 +33,8 @@ isolation, and it has been exercised only on the environments listed in
 | `mocknotify` | `mocknotify.app`               | Independent mock "notification service" with its own database and idempotency records. |
 | `dashboard`  | `frontend/`                    | React + TypeScript UI that polls the API. |
 
-PostgreSQL is the only coordination mechanism. There is no in-memory queue,
+PostgreSQL is the only coordination mechanism (tables, row locks, advisory locks, and
+since 1.5 `NOTIFY` as a wake-up hint, 6.11). There is no in-memory queue,
 broker, or shared file system. Every process can be killed at any time; all
 durable state is in PostgreSQL.
 
@@ -447,12 +448,49 @@ cancelling, succeeded, cancelled). Then, in one transaction:
 * there is no limit on the number of manual retries (educational scope);
 * event `run_retried`.
 
+### 6.11 Wake-up notifications (1.5)
+
+Every transaction that makes a task `queued` also executes
+`pg_notify('relayflow_task_ready', '')`: submission (T2), promotion (T3), a retry after a
+failure, timeout or lease expiry (T6, from a worker or the scheduler), a release (T8) and a
+manual retry (T13, T14). PostgreSQL delivers a notification only when its transaction
+commits, never after a rollback, and merges identical ones within a transaction, so a
+listener that is woken can already see the task.
+
+**A notification is only a hint.** It carries no data, and no state depends on it. A worker
+that receives one runs the ordinary claim (6.3), which alone decides who gets the task: when
+several workers wake for one task, one claims it and the others find nothing. PostgreSQL does
+not store notifications for sessions that are not listening, so one can be lost (listener
+reconnecting, worker starting). A lost notification can delay a task by at most one
+`poll_interval_seconds` while a worker with a free slot is running; it can never lose the task.
+
+**Delayed retries.** The notification for a retry in backoff arrives before the task may be
+claimed. When a claim finds nothing, the same transaction therefore also reads how long it is
+until the next `queued` task this worker could claim becomes available, and the worker waits
+no longer than that. Reading both in one transaction (one `now()`) leaves no gap in which a
+task is too late for one query and too early for the other.
+
+Cost: PostgreSQL serializes the commits of transactions that notify, one connection per
+worker is used for listening, and one ready task wakes every idle worker.
+
 ## 7. Worker
 
 ### 7.1 Loop and bounded concurrency
 A worker has `concurrency` slots (thread pool). The main loop claims a task only
 when a slot is free, so in-flight work per worker is bounded. When nothing is
-claimable it sleeps `poll_interval_seconds` (polling; no LISTEN/NOTIFY in v1).
+claimable it waits until the first of: a wake-up notification (6.11), the moment the next
+retry it could claim is due, and `poll_interval_seconds`. The last is the fallback that keeps
+the engine correct without notifications.
+
+**Listener (1.5).** A separate thread holds one dedicated connection, outside the pool, that
+executes `LISTEN` and sets the claim loop's wake flag on each notification. The loop clears
+the flag *before* each claim, so a notification that arrives between a failed claim and the
+wait ends the wait at once. After every (re)connect the listener sets the flag itself, because
+notifications sent while it was not listening are lost. If the connection fails, it reconnects
+with capped backoff (0.5 s to 5 s) that is reset only after a connection has stayed up, so
+neither an outage nor a connection that keeps dropping causes a busy loop; polling continues
+meanwhile. The wait is taken in short slices, so a stop request is noticed promptly even with
+a long poll interval.
 
 A worker claims only task types it has a handler for (`task_type = ANY(:types)` added
 to the claim in 6.3). With the default configuration every worker has every built-in
@@ -627,7 +665,7 @@ Error body: `{"detail": {"code": "...", "message": "..."}}`.
 | `RELAYFLOW_DATABASE_URL` | `postgresql+psycopg://relayflow:relayflow@127.0.0.1:5433/relayflow` | |
 | `RELAYFLOW_LEASE_SECONDS` | 10 | lease length |
 | `RELAYFLOW_HEARTBEAT_SECONDS` | 3 | must be < lease/2 |
-| `RELAYFLOW_POLL_INTERVAL_SECONDS` | 0.5 | idle claim polling |
+| `RELAYFLOW_POLL_INTERVAL_SECONDS` | 0.5 | idle claim polling; the fallback when a notification is lost (6.11) |
 | `RELAYFLOW_WORKER_CONCURRENCY` | 4 | slots per worker |
 | `RELAYFLOW_SCHEDULER_INTERVAL_SECONDS` | 1.0 | recovery loop |
 | `RELAYFLOW_TIMEOUT_GRACE_SECONDS` | 5 | scheduler timeout backstop grace |
@@ -797,3 +835,6 @@ dashboard's Benchmarks page). Read-only, from persisted state only:
 * 1.4 (2026-12-09) — research backend and scorer (12, 11): the bridge to the research harness,
   `RELAYFLOW_RESEARCH_*` settings; scorers receive the task context; an items file's `prompt`
   is optional; `ModelHost.exclusive`. Existing specs and the fake backend are unchanged.
+* 1.5 (2026-12-23) — workers are woken by PostgreSQL `LISTEN/NOTIFY` (6.11, 7.1); polling stays
+  as the fallback and its default interval is unchanged. Workers also wake when the next
+  retry is due instead of at the next poll.
