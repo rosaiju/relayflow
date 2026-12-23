@@ -133,6 +133,13 @@ Limits:
 - The settings that differed from the research run, and what is still untested, are in
   [STATUS.md](STATUS.md).
 
+### Crash test with the real model: not run yet
+
+`scripts/crash_test_research.py` runs the same idea with the research backend: a baseline, then
+trials that hard-kill the worker, its bridge and llama-server, or the scheduler. It needs no Docker
+and never stops PostgreSQL. So far it has only run against a synthetic harness without a GPU,
+so there are no real-model crash results.
+
 ### Crash test results (fake model, not a real one)
 
 `scripts/crash_test.py` runs the fake benchmark once without interruption (the

@@ -1,5 +1,7 @@
 # Crash test results: benchmark runs
 
+## Part A: fake model
+
 Measured 2026-11-19 (UTC) by `scripts/crash_test.py` (seeds 1, 2, 3). Every number below comes from that run's `report.json`; nothing is estimated.
 
 **What ran.** The fake LLM benchmark `benchmarks/fake/fake-10-crash.json`: 2 fake models x 10 synthetic items = 20 generation steps plus one score step, with real processes (scheduler, a gpu0 worker with 2 slots, a scoring worker) and PostgreSQL 17 in a disposable container. The fake model is a separate server process (3 s load, about 1.5 to 4.5 s per item); it is not a GPU and not llama.cpp.
@@ -81,9 +83,19 @@ These are seconds of the fake model on a laptop, not GPU-hours.
 
 ## Limitations
 
-* **GPU-hours: TODO.** Nothing here ran on the lab GPU or with llama.cpp. The real cost of a crash (model load time, seconds per item) has to be measured there.
+* **Fake model only.** Nothing in part A ran on a GPU or with llama.cpp; what a crash costs there is the subject of part B.
 * **Compared with what.** *Kept* compares with restarting the whole run. The research runner already resumes from its own per-item JSONL file, so against it the gain is not this work but automatic restarts, retries, one stored result per (model, item) enforced by PostgreSQL, orphan cleanup and the GPU lock.
-* **Identical results** hold here because the fake model is deterministic. Whether llama.cpp with a fixed seed reproduces the same text after a restart is unmeasured (TODO, lab server).
+* **Identical results** hold here because the fake model is deterministic. They say nothing about llama.cpp (part B).
 * **A process kill is not a power cut.** PostgreSQL is SIGKILLed, but the host OS and disk survive; durability under power loss depends on PostgreSQL's WAL and fsync and the hardware, and is not tested.
 * Execution is at-least-once: a step killed in flight runs again. Only one result per (model, item) is stored.
 * One machine, a few trials: the times are single measurements, not averages.
+
+<!-- real model: everything below is kept when the fake part is rewritten -->
+
+## Part B: real model (Ornith-1.5-35B-A3B, llama.cpp)
+
+**TODO: not measured yet.** The run on the lab server has not been done: its address was not
+available when the test was written (2026-12-23). `scripts/crash_test_research.py` is ready and was
+only run against a synthetic harness without a GPU, whose numbers are not results and are not
+listed here. Open until then: whether answers and scores are identical after a crash, the GPU
+time a crash costs, and the model reload time.

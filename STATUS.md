@@ -2,7 +2,31 @@
 
 _Last updated: 2026-12-23._ Read this first when resuming work.
 
-## Current work: LISTEN/NOTIFY (branch `feat/listen-notify`, from `main` at `112088c`, not pushed)
+## Current work: crash test with a real model (branch `feat/real-model-crash-test`, from `feat/listen-notify`, not pushed)
+
+**Blocked: nothing ran on the lab server.** The instructions held a placeholder instead of the
+SSH alias and this laptop has no SSH configuration. Prepared and tested locally (2026-12-23):
+
+- `scripts/crash_test_research.py`: no Docker, its own new databases on an existing PostgreSQL,
+  kills by handle or by pid after checking a marker in `/proc`, refuses to start on a busy GPU.
+- One worker holds `gpu0` and `scoring` (the judges need the GPU), so "kill the scoring worker"
+  means killing that worker while the score step runs.
+- Fixed: a killed worker could leave the bridge and llama-server on the GPU (until the current
+  question ended, or for good if the bridge died too), and a bridge that died alone left its
+  llama-server running. An existing test called `..._leaves_no_server` did not check it.
+
+| Check (2026-12-23) | Result |
+|---|---|
+| ruff, mypy --strict | pass (Windows and Linux) |
+| pytest, Linux container, PostgreSQL 17 | 254 passed, 2 skipped (stack tests, opt-in) |
+| pytest, Windows 11 | 237 passed, 19 skipped (17 research tests that need Linux, 2 stack tests) |
+| `crash_test_research.py --fake`, seeds 1-3, 18 crashes (15 while generating, 3 while scoring) | every trial: 10/10 results, no duplicates, none missing, answers and scores identical to the baseline, no process left. Synthetic harness, no GPU. After this run the crash order was changed so that every trial contains every kind; that version ran one short trial (in pytest) |
+
+**Not verified:** everything about the real harness. In particular whether its llama-server and
+judge servers inherit the marker variable (if not, only the process group and the parent
+relation identify them) and whether `nvidia-smi` reports the GPU free as soon as they are gone.
+
+## Previous work: LISTEN/NOTIFY (branch `feat/listen-notify`, from `main` at `112088c`, not pushed)
 
 Goal (user, 2026-12-23): replace idle polling with PostgreSQL `LISTEN/NOTIFY`, keep polling as
 the fallback, and measure the difference. Spec v1.5 (`docs/architecture.md` 6.11, 7.1).
