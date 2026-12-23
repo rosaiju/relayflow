@@ -111,7 +111,7 @@ def test_api_only_restart_while_workers_continue(relayflow_db: Engine) -> None:
     payload = {
         **DOCUMENT,
         "title": "API restart test (synthetic)",
-        "demo": {"delay_seconds": {"keywords": 10}},
+        "demo": {"delay_seconds": {"keywords": 25}},
     }
     first = submit(payload, key)
     assert first.status_code == 201
