@@ -59,7 +59,9 @@ SERVER = f"postgresql+psycopg://relayflow:relayflow@127.0.0.1:{PORT}"
 KINDS = ["kill_gpu_worker", "kill_scheduler", "kill_scoring_worker", "reboot"]
 WEIGHTS = [55, 15, 10, 20]
 WIN = sys.platform == "win32"
-REAL_MODEL_MARKER = "\n<!-- real model: everything below is kept when the fake part is rewritten -->\n"
+REAL_MODEL_MARKER = (
+    "\n<!-- real model: everything below is kept when the fake part is rewritten -->\n"
+)
 
 
 def log(msg: str) -> None:

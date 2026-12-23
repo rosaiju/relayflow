@@ -183,9 +183,9 @@ def run_trial(
     spec = json.loads(spec_file.read_text(encoding="utf-8"))
     cluster = ResearchCluster(env, log_dir, 1, spec.get("scorer", {}).get("resource", "scoring"))
     rng = random.Random(seed) if seed is not None else None
-    deck = DECK * (args.crashes // len(DECK) + 1)
-    if rng:
-        rng.shuffle(deck)
+    deck: list[str] = []
+    while rng and len(deck) < args.crashes:  # every kind once before any deck repeats
+        deck += rng.sample(DECK, len(DECK))
     crashes: list[dict[str, Any]] = []
     manual_retries: list[float] = []
     status: dict[str, Any] | None = None

@@ -20,8 +20,8 @@ def test_orphaned_model_server_is_replaced_and_the_run_completes(
 ) -> None:
     server = _migrated.rpartition("/")[0]
     out = tmp_path / "crash"
-    # Seed 13 starts with kill_worker_and_bridge: llama-server survives as an orphan.
-    args = ["--fake", "--limit", "3", "--seeds", "13", "--crashes", "1", "--no-scoring-crash"]
+    # Seed 1 starts with kill_worker_and_bridge: llama-server survives as an orphan.
+    args = ["--fake", "--limit", "3", "--seeds", "1", "--crashes", "1", "--no-scoring-crash"]
     done = subprocess.run(
         [sys.executable, str(SCRIPT), "--server-url", server, "--out", str(out), *args],
         capture_output=True,
