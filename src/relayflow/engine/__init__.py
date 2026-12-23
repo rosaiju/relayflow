@@ -1,7 +1,9 @@
 """Engine operations: the only code that changes RelayFlow's durable state."""
 
 from relayflow.engine.ops import (
+    READY_CHANNEL,
     ClaimedTask,
+    ClaimResult,
     CompletionHook,
     HeartbeatResult,
     RecoveryResult,
@@ -9,6 +11,7 @@ from relayflow.engine.ops import (
     SubmitResult,
     backoff_delay,
     cancel_attempt,
+    claim_next,
     claim_task,
     complete_attempt,
     fail_attempt,
@@ -23,6 +26,8 @@ from relayflow.engine.ops import (
 from relayflow.engine.queries import get_run
 
 __all__ = [
+    "READY_CHANNEL",
+    "ClaimResult",
     "ClaimedTask",
     "CompletionHook",
     "HeartbeatResult",
@@ -31,6 +36,7 @@ __all__ = [
     "SubmitResult",
     "backoff_delay",
     "cancel_attempt",
+    "claim_next",
     "claim_task",
     "complete_attempt",
     "fail_attempt",
