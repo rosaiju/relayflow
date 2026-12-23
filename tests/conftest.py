@@ -105,7 +105,13 @@ class FakeResearch:
         _script(
             self.bin / "nvidia-smi",
             'if [ -n "$FAKE_NVSMI_FAIL" ]; then echo "Failed to initialize NVML"; exit 9; fi\n'
-            'echo "Fake GPU, 1.0"',
+            'case "$*" in\n'
+            # like the real tool: a running model server is a compute process
+            '*compute-apps*) pid=$(cat "$FAKE_RESEARCH_ROOT/server.pid" 2>/dev/null)\n'
+            '  [ -n "$pid" ] && grep -q "^State:.[^Z]" "/proc/$pid/status" 2>/dev/null'
+            ' && echo "$pid, 100"; exit 0;;\n'
+            "*memory.used*) echo 0;;\n"
+            '*) echo "Fake GPU, 1.0";;\nesac',
         )
         gguf = root / "model.gguf"
         gguf.write_bytes(b"fake weights")
@@ -152,6 +158,8 @@ def _script(path: Path, body: str) -> None:
 def fake_research(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeResearch]:
     from relayflow.config import get_settings
 
+    if sys.platform == "win32":
+        pytest.skip("the research backend runs on the (Linux) GPU host only")
     research = FakeResearch(tmp_path / "research", monkeypatch)
     get_settings.cache_clear()
     yield research
