@@ -59,6 +59,7 @@ SERVER = f"postgresql+psycopg://relayflow:relayflow@127.0.0.1:{PORT}"
 KINDS = ["kill_gpu_worker", "kill_scheduler", "kill_scoring_worker", "reboot"]
 WEIGHTS = [55, 15, 10, 20]
 WIN = sys.platform == "win32"
+REAL_MODEL_MARKER = "\n<!-- real model: everything below is kept when the fake part is rewritten -->\n"
 
 
 def log(msg: str) -> None:
@@ -545,6 +546,8 @@ def write_markdown(report: dict[str, Any], path: Path) -> None:
     lines = [
         "# Crash test results: benchmark runs",
         "",
+        "## Part A: fake model",
+        "",
         f"Measured {report['date']} (UTC) by `scripts/crash_test.py` (seeds "
         f"{', '.join(str(t['seed']) for t in trials)}). Every number below comes from that "
         "run's `report.json`; nothing is estimated.",
@@ -659,15 +662,14 @@ def write_markdown(report: dict[str, Any], path: Path) -> None:
         "",
         "## Limitations",
         "",
-        "* **GPU-hours: TODO.** Nothing here ran on the lab GPU or with llama.cpp. The real "
-        "cost of a crash (model load time, seconds per item) has to be measured there.",
+        "* **Fake model only.** Nothing in part A ran on a GPU or with llama.cpp; what a crash "
+        "costs there is the subject of part B.",
         "* **Compared with what.** *Kept* compares with restarting the whole run. The research "
         "runner already resumes from its own per-item JSONL file, so against it the gain is "
         "not this work but automatic restarts, retries, one stored result per (model, item) "
         "enforced by PostgreSQL, orphan cleanup and the GPU lock.",
-        "* **Identical results** hold here because the fake model is deterministic. Whether "
-        "llama.cpp with a fixed seed reproduces the same text after a restart is unmeasured "
-        "(TODO, lab server).",
+        "* **Identical results** hold here because the fake model is deterministic. They say "
+        "nothing about llama.cpp (part B).",
         "* **A process kill is not a power cut.** PostgreSQL is SIGKILLed, but the host OS "
         "and disk survive; durability under power loss depends on PostgreSQL's WAL and fsync "
         "and the hardware, and is not tested.",
@@ -676,7 +678,10 @@ def write_markdown(report: dict[str, Any], path: Path) -> None:
         "* One machine, a few trials: the times are single measurements, not averages.",
         "",
     ]
-    path.write_text("\n".join(lines), encoding="utf-8", newline="\n")
+    # The real-model section is written by hand from crash_test_research.py: never drop it.
+    old = path.read_text(encoding="utf-8") if path.exists() else ""
+    _, marker, kept_section = old.partition(REAL_MODEL_MARKER)
+    path.write_text("\n".join(lines) + marker + kept_section, encoding="utf-8", newline="\n")
 
 
 def main() -> int:
