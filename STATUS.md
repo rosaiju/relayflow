@@ -1,8 +1,33 @@
 # RelayFlow status
 
-_Last updated: 2026-12-10._ Read this first when resuming work.
+_Last updated: 2026-12-23._ Read this first when resuming work.
 
-## Current work: real LLM integration (branch `feat/real-llm-integration`, from `main` at `3976048`, not pushed)
+## Current work: LISTEN/NOTIFY (branch `feat/listen-notify`, from `main` at `112088c`, not pushed)
+
+Goal (user, 2026-12-23): replace idle polling with PostgreSQL `LISTEN/NOTIFY`, keep polling as
+the fallback, and measure the difference. Spec v1.5 (`docs/architecture.md` 6.11, 7.1).
+
+| Check (2026-12-23) | Result |
+|---|---|
+| ruff format/check | pass |
+| mypy --strict | pass on Linux; on Windows 2 errors in `bench/research.py` (`os.killpg`), also on `main` |
+| pytest, Linux container, PostgreSQL 17 | 248 passed, 2 skipped (stack tests, opt-in) |
+| pytest, Windows 11 | 238 passed, 2 skipped, 10 failed: the research-backend tests, which need POSIX (they start a process in `/tmp`); the 9 unit tests among them fail the same way on `main` |
+| new tests, `correctness/test_wakeup_notifications.py` | 13 passed; each of 4 deliberately broken copies (no notification, flag cleared after the claim, no due time, no check after reconnect) failed the test meant for it |
+| stack tests (disposable project) | 2 passed after a change to the test (below) |
+| `scripts/crash_test.py`, seeds 1-3, 21 crashes | every trial passed: 20/20 results and scores identical to the baseline, no invariant violations. Run beside the stack tests, so its times are not published; `benchmarks/crash_results.md` keeps the 2026-11-19 measurement |
+| `scripts/bench.py` before and after | mean dispatch latency 255/293 ms → 23/24 ms; throughput: no measurable difference (`BENCHMARKS.md`) |
+
+- `tests/stack/test_api_restart.py` failed on this branch **and on untouched `main`**: its 10 s
+  task ended before the browser had started and the API had stopped. The window is now 25 s;
+  no assertion changed.
+- `test_resources.py` counted advisory locks of the whole server, so it failed when another
+  test database was in use at the same time. It now counts its own database only.
+- The benchmarks ran on battery with other projects' containers running (`BENCHMARKS.md`).
+- Not tested: many workers (more than 4) woken at once, a connection pooler such as PgBouncer
+  between worker and PostgreSQL (transaction pooling does not support `LISTEN`).
+
+## Previous work: real LLM integration (branch `feat/real-llm-integration`), merged into `main`
 
 Goal (user, 2026-12-09): replace the fake model with the real research backend and scoring
 on the lab GPU server (RTX 4500 Ada), calling the research code where it lives on the server
@@ -348,7 +373,7 @@ failure in CI was the cascade described in bug 8.
   separately; only the SIGKILL outage is (G40).
 - Execution is at-least-once by design. A duplicate external effect is prevented only
   by receivers that implement idempotency, as the mock service does.
-- Timeouts and cancellation are cooperative, and dispatch uses polling.
+- Timeouts and cancellation are cooperative.
 - Verified environments: Windows 11 + Docker Desktop, and GitHub Actions ubuntu-latest.
   Benchmarks come from one laptop.
 - Hard-killed workers stay `active` in the `workers` table; staleness is derived when
