@@ -760,13 +760,15 @@ pipe, in its own process group:
   slot may load or use a model until it returns).
 
 Cancellation, a timeout or a lost lease kills the bridge's process group (bridge and
-llama-server). **A hard-killed worker leaves nothing on the GPU** (1.5): when the bridge's stdin
+llama-server). **Orphan cleanup after a hard-killed worker** (1.5): when the bridge's stdin
 closes without an exit request it kills everything it started and itself, even in the middle
 of a question. If the bridge was killed too, the next bridge of the same deployment (same
 `RELAYFLOW_RESEARCH_WORK_DIR`) stops what is left before it loads and records it as
 `orphans_reaped`. Processes are identified in `/proc` by an environment variable that names the
 worker (pid and start time) and is inherited by everything the bridge starts, never by
-program name. Each attempt of the score step writes its judge files to its own directory, so
+program name. The cleanup waits up to 30 s for the processes to be gone; it does not check that
+their GPU memory is free. If the GPU still counts as busy, the load or the judging is refused and
+that attempt fails (retryable, within `max_attempts`). Each attempt of the score step writes its judge files to its own directory, so
 a half-written file of a killed attempt is not read. The items file of a research run holds item ids and benchmark names only
 (`prompt` omitted): questions, answer keys and outputs stay on the host (the harness's files,
 `bench_results`, `RELAYFLOW_RESEARCH_WORK_DIR`).
@@ -844,5 +846,5 @@ dashboard's Benchmarks page). Read-only, from persisted state only:
   is optional; `ModelHost.exclusive`. Existing specs and the fake backend are unchanged.
 * 1.5 (2026-12-23) — workers are woken by PostgreSQL `LISTEN/NOTIFY` (6.11, 7.1); polling stays
   as the fallback and its default interval is unchanged. Workers also wake when the next
-  retry is due instead of at the next poll. Research backend: no orphaned processes after a
+  retry is due instead of at the next poll. Research backend: orphan cleanup after a
   hard-killed worker (12).
