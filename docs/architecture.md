@@ -766,8 +766,9 @@ of a question. If the bridge was killed too, the next bridge of the same deploym
 `RELAYFLOW_RESEARCH_WORK_DIR`) stops what is left before it loads and records it as
 `orphans_reaped`. Processes are identified in `/proc` by an environment variable that names the
 worker (pid and start time) and is inherited by everything the bridge starts, never by
-program name. The cleanup waits up to 30 s for the processes to be gone; it does not check that
-their GPU memory is free. If the GPU still counts as busy, the load or the judging is refused and
+program name. The cleanup waits up to 30 s for the processes to be gone; one that is still
+alive then is logged, not recorded as reaped, and tried again by the next bridge. The cleanup does
+not check that GPU memory is free. If the GPU still counts as busy, the load or the judging is refused and
 that attempt fails (retryable, within `max_attempts`). Each attempt of the score step writes its judge files to its own directory, so
 a half-written file of a killed attempt is not read. The items file of a research run holds item ids and benchmark names only
 (`prompt` omitted): questions, answer keys and outputs stay on the host (the harness's files,
