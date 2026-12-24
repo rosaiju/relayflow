@@ -4,29 +4,52 @@ _Last updated: 2026-12-23._ Read this first when resuming work.
 
 ## Current work: crash test with a real model (branch `feat/real-model-crash-test`, from `feat/listen-notify`, not pushed)
 
-**Blocked: nothing ran on the lab server.** The instructions held a placeholder instead of the
-SSH alias and this laptop has no SSH configuration. Prepared and tested locally (2026-12-23):
+**Done on 2026-12-23 (UTC: until 2026-12-24 01:08).** Not merged and not pushed: that is the user's decision.
+`feat/listen-notify` was pushed and is open as PR #6 (CI passed). This branch is based on it.
 
+**Real model** (lab server, RTX 4500 Ada; Ornith-1.5-35B-A3B; the 30 questions, spec and
+`RELAYFLOW_*` settings of the 2026-12-09 run; a new database per trial on the existing PostgreSQL).
+Full table and crash log: `benchmarks/crash_results.md`, part B.
+
+| Check | Result |
+|---|---|
+| short trial first: 3 questions, `kill_worker_and_bridge` | passed: 3/3 answers and scores identical; the real llama-server inherits the marker; the orphan was stopped by the next load; GPU 1 back to 14 MiB |
+| baseline, 30 questions | 2165.1 s; answers and scores 30/30 identical to the 2026-12-09 run, 20/30 correct |
+| seeds 1-3, 18 crashes (15 while generating, 3 while scoring) | every trial: 30/30 results, no duplicates, none missing, answers and scores 30/30 identical to the baseline, 5 steps redone, 0 manual retries |
+| cost per trial | 453.4 / 491.1 / 447.4 GPU-worker seconds lost; 52.3 to 54.1 s per model load; 635.2 / 676.8 / 635.5 s longer than the baseline |
+| afterwards | no test process left, GPU 1 at 14 MiB, port 8191 free |
+
+- **Difference from the baseline:** the reasoning text of the judge gpt-oss-20b was identical on
+  only 4/9 judged answers in seeds 2 and 3 (9/9 in seed 1). Two uninterrupted runs also agree on
+  only 4/9, so a crash is not needed for it. Verdicts were identical 9/9 in every run.
+- A model load took 52 to 54 s here and 93.7 s on 2026-12-09. The cause was not checked.
+- GPU memory was once still in use just after a killed llama-server counted as gone, and free at the
+  next reading 3 s later. It could matter for a reload that skips the SHA-256 check (not tested).
+- Still on the server: the test folder (repository, own environment, logs with model outputs) and
+  6 databases named `relayflow_crash_...`. The only Python environment created is in that folder.
+
+**Synthetic harness, no GPU** (separate from the results above):
+
+| Check (2026-12-23) | Result |
+|---|---|
+| `crash_test_research.py --fake`, seeds 1-3, with the final crash order; one Linux container per seed, each with its own baseline | every trial: 6 crashes, 10/10 results, answers and scores identical to the baseline, no process left |
+| ruff, mypy --strict, data guard (Linux) | pass |
+| pytest, Linux containers, PostgreSQL 17 | 254 passed, 2 skipped (stack tests, opt-in) |
+| pytest, Windows 11 (earlier the same day) | 237 passed, 19 skipped (17 research tests that need Linux, 2 stack tests) |
+
+**How it works:**
 - `scripts/crash_test_research.py`: no Docker, its own new databases on an existing PostgreSQL,
   kills by handle or by pid after checking a marker in `/proc`, refuses to start on a busy GPU.
 - One worker holds `gpu0` and `scoring` (the judges need the GPU), so "kill the scoring worker"
   means killing that worker while the score step runs.
-- Fixed: a killed worker could leave the bridge and llama-server on the GPU (until the current
-  question ended, or for good if the bridge died too), and a bridge that died alone left its
-  llama-server running. An existing test called `..._leaves_no_server` did not check it.
+- Fixed before the run: a killed worker could leave the bridge and llama-server on the GPU (until
+  the current question ended, or for good if the bridge died too), and a bridge that died alone
+  left its llama-server running. An existing test called `..._leaves_no_server` did not check it.
 
-| Check (2026-12-23) | Result |
-|---|---|
-| ruff, mypy --strict | pass (Windows and Linux) |
-| pytest, Linux container, PostgreSQL 17 | 254 passed, 2 skipped (stack tests, opt-in) |
-| pytest, Windows 11 | 237 passed, 19 skipped (17 research tests that need Linux, 2 stack tests) |
-| `crash_test_research.py --fake`, seeds 1-3, 18 crashes (15 while generating, 3 while scoring) | every trial: 10/10 results, no duplicates, none missing, answers and scores identical to the baseline, no process left. Synthetic harness, no GPU. After this run the crash order was changed so that every trial contains every kind; that version ran one short trial (in pytest) |
+**Not tested with the real model:** a crash during a model load, a reboot or power cut, a
+PostgreSQL outage, killing only the bridge or only llama-server, more than one model per run.
 
-**Not verified:** everything about the real harness. In particular whether its llama-server and
-judge servers inherit the marker variable (if not, only the process group and the parent
-relation identify them) and whether `nvidia-smi` reports the GPU free as soon as they are gone.
-
-## Previous work: LISTEN/NOTIFY (branch `feat/listen-notify`, from `main` at `112088c`, not pushed)
+## Previous work: LISTEN/NOTIFY (branch `feat/listen-notify`, from `main` at `112088c`, open as PR #6)
 
 Goal (user, 2026-12-23): replace idle polling with PostgreSQL `LISTEN/NOTIFY`, keep polling as
 the fallback, and measure the difference. Spec v1.5 (`docs/architecture.md` 6.11, 7.1).
@@ -113,8 +136,8 @@ questions (full report with item ids: on the lab server, outside git):
   only these 30 answers judged in the judge session.
 - `nvidia-smi` showed only the frozen llama-server on the GPU during generation; the scorer
   unloaded Ornith before the judges loaded; no GPU process was left afterwards.
-- Not tested on real hardware: a crash or restart in the middle of a real run (crash
-  recovery is only tested with the fake model), more than one model per run, other models,
+- Not tested on real hardware in this run: a crash or restart in the middle of it (done on
+  2026-12-23, see the top), more than one model per run, other models,
   the API/MCP path and dashboard with the research backend (the run was submitted with
   `python -m relayflow.bench submit`).
 
@@ -123,8 +146,9 @@ same verdicts as the stored run on 9/9 answers, but its reasoning text differed 
 request payload, temperature 0, same seed). Cause unknown. Unlikely: JIT recompilation of
 the GPU code at load (the llama.cpp CUDA library has native sm_89 code for all its kernels).
 Still possible: the newer driver itself, and anything else that changed on the server since
-the stored run. Not checked: whether gpt-oss-20b gives identical text run to run on this
-build, and whether it depends on what the server processed before. Answering it needs another judge run, which the
+the stored run. **Checked on 2026-12-23:** its text is not identical from run to run on this build
+and driver either (4/9 between two uninterrupted runs), so the driver is not needed to explain
+the difference. Not checked: why, and whether it depends on what the server processed before. Answering it needs another judge run, which the
 user has deferred.
 
 **Inkling 2 Mini compatibility (2026-12-10, desk check only, approved by the user).** Sources and
