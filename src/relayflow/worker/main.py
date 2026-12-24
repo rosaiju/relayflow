@@ -5,6 +5,7 @@ Threads in one worker process:
   * slot threads - one per in-flight task (ThreadPoolExecutor, `concurrency` threads)
   * heartbeat    - renews leases for all in-flight attempts, relays cancellation,
                    enforces timeouts, and detects lost ownership
+  * listener     - LISTENs on its own connection and wakes the claim loop (spec 6.11)
 Each database call checks out its own pooled connection for one short transaction.
 No transaction is open while a handler runs.
 """
@@ -32,7 +33,7 @@ from relayflow.config import Settings
 from relayflow.engine import (
     ClaimedTask,
     cancel_attempt,
-    claim_task,
+    claim_next,
     complete_attempt,
     fail_attempt,
     heartbeat,
@@ -50,8 +51,14 @@ from relayflow.tasks.registry import (
     get_handler,
     run_shutdown_hooks,
 )
+from relayflow.worker.listener import ReadyListener
 
 log = logging.getLogger("relayflow.worker")
+
+_MAX_BACKOFF_S = 5.0
+# Longest uninterrupted wait: a signal handler only sets the stop flag (waking the loop from
+# a handler could deadlock on the event's own lock), so the loop looks at it this often.
+_WAIT_SLICE_S = 0.25
 
 
 @dataclass
@@ -106,6 +113,9 @@ class Worker:
         self._resources_held = threading.Event()
         # The group (e.g. model) of the last claimed task; claims prefer it (spec 1.3).
         self._last_group: str | None = None
+        # Set by the listener when there may be work; cleared by the claim loop before a claim.
+        self._wake = threading.Event()
+        self._listener = ReadyListener(engine, self._wake.set, self.stop_event)
 
     # ------------------------------------------------------------------ lifecycle
 
@@ -139,6 +149,7 @@ class Worker:
             return False
         self._resource_conn = conn
         self._resources_held.set()
+        self._wake.set()  # tasks tagged with these resources are claimable (again)
         return True
 
     def _drop_resource_conn(self) -> None:
@@ -189,6 +200,7 @@ class Worker:
             ",".join(self.resources) or "-",
         )
         self._heartbeat_thread.start()
+        self._listener.start()
         try:
             self._claim_loop()
         finally:
@@ -220,15 +232,27 @@ class Worker:
 
     # ------------------------------------------------------------------ claiming
 
+    def _wait_for_work(self, seconds: float) -> None:
+        """Wait until woken, stopped, or `seconds` have passed (the polling fallback)."""
+        deadline = time.monotonic() + seconds
+        while not self.stop_event.is_set():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or self._wake.wait(min(remaining, _WAIT_SLICE_S)):
+                return
+
     def _claim_loop(self) -> None:
-        backoff = self.settings.poll_interval_seconds
+        poll = self.settings.poll_interval_seconds
+        backoff = min(poll, _MAX_BACKOFF_S)
         while not self.stop_event.is_set():
             if self.in_flight() >= self.settings.worker_concurrency:
                 self.stop_event.wait(0.02)  # all slots busy: bounded in-flight work
                 continue
+            # Cleared before the claim, never after: a notification that arrives from here on
+            # ends the wait below, and work committed earlier is visible to this claim.
+            self._wake.clear()
             started = time.monotonic()
             try:
-                claimed = claim_task(
+                result = claim_next(
                     self.engine,
                     worker_id=self.id,
                     lease_seconds=self.settings.lease_seconds,
@@ -243,14 +267,15 @@ class Worker:
                     type(exc.orig).__name__ if exc.orig else exc,
                     backoff,
                 )
-                self.stop_event.wait(backoff)
-                backoff = min(backoff * 2, 5.0)
+                self._wait_for_work(backoff)  # cut short when the listener has reconnected
+                backoff = min(backoff * 2, _MAX_BACKOFF_S)
                 continue
-            backoff = self.settings.poll_interval_seconds
-            if claimed is None:
-                self.stop_event.wait(self.settings.poll_interval_seconds)
+            backoff = min(poll, _MAX_BACKOFF_S)
+            if result.task is None:
+                due = result.next_due_in
+                self._wait_for_work(poll if due is None else min(poll, max(due, 0.001)))
                 continue
-            self._start(claimed, started)
+            self._start(result.task, started)
 
     def _start(self, claimed: ClaimedTask, renewed_at: float) -> None:
         ctx = TaskContext(
@@ -539,6 +564,7 @@ class Worker:
         self._pool.shutdown(wait=False, cancel_futures=True)
         # Let the heartbeat thread exit first so it cannot overwrite the final status.
         self._heartbeat_thread.join(timeout=self.settings.heartbeat_seconds + 2)
+        self._listener.join(timeout=2)
         try:
             worker_heartbeat(self.engine, worker_id=self.id, in_flight=0, status="stopped")
         except DBAPIError:

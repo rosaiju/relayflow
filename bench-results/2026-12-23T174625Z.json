@@ -1,0 +1,148 @@
+{
+  "timestamp": "2026-12-23T17:46:25+00:00",
+  "host": {
+    "platform": "Windows-11-10.0.26300-SP0",
+    "machine": "AMD64",
+    "processor": "Intel64 Family 6 Model 189 Stepping 1, GenuineIntel",
+    "python_client": "3.13.12"
+  },
+  "settings": {
+    "RELAYFLOW_ENABLE_FAULT_INJECTION": "0",
+    "RELAYFLOW_LEASE_SECONDS": "10",
+    "RELAYFLOW_HEARTBEAT_SECONDS": "3",
+    "RELAYFLOW_POLL_INTERVAL_SECONDS": "0.5",
+    "RELAYFLOW_SCHEDULER_INTERVAL_SECONDS": "1",
+    "RELAYFLOW_WORKER_CONCURRENCY": "4"
+  },
+  "scenarios": {
+    "throughput_noop_1x4": {
+      "mode": "prequeued",
+      "runs": 500,
+      "tasks": 500,
+      "failed_runs": 0,
+      "handler_time": {
+        "mean_ms": 14.5,
+        "p50_ms": 12.7,
+        "p95_ms": 25.7,
+        "max_ms": 62.6
+      },
+      "tasks_per_worker": {
+        "worker-a": 500
+      },
+      "makespan_s": 7.117,
+      "throughput_tasks_per_s": 70.3
+    },
+    "throughput_noop_2x4": {
+      "mode": "prequeued",
+      "runs": 500,
+      "tasks": 500,
+      "failed_runs": 0,
+      "handler_time": {
+        "mean_ms": 11.6,
+        "p50_ms": 11.0,
+        "p95_ms": 17.1,
+        "max_ms": 29.5
+      },
+      "tasks_per_worker": {
+        "worker-a": 250,
+        "worker-b": 250
+      },
+      "makespan_s": 2.829,
+      "throughput_tasks_per_s": 176.7
+    },
+    "throughput_sleep0.25_2x4": {
+      "mode": "prequeued",
+      "runs": 160,
+      "tasks": 160,
+      "failed_runs": 0,
+      "handler_time": {
+        "mean_ms": 262.9,
+        "p50_ms": 261.6,
+        "p95_ms": 272.2,
+        "max_ms": 281.1
+      },
+      "tasks_per_worker": {
+        "worker-b": 80,
+        "worker-a": 80
+      },
+      "makespan_s": 6.02,
+      "throughput_tasks_per_s": 26.6,
+      "ideal_makespan_s": 5.0,
+      "orchestration_overhead_s": 1.02,
+      "overhead_per_task_slot_ms": 51.0
+    },
+    "latency_noop_poll0.5": {
+      "mode": "paced every 0.2s",
+      "runs": 60,
+      "tasks": 60,
+      "failed_runs": 0,
+      "handler_time": {
+        "mean_ms": 13.6,
+        "p50_ms": 12.9,
+        "p95_ms": 20.5,
+        "max_ms": 32.8
+      },
+      "tasks_per_worker": {
+        "worker-b": 33,
+        "worker-a": 27
+      },
+      "dispatch_latency": {
+        "mean_ms": 292.6,
+        "p50_ms": 283.6,
+        "p95_ms": 511.1,
+        "max_ms": 549.5
+      }
+    },
+    "latency_noop_poll0.1": {
+      "mode": "paced every 0.2s",
+      "runs": 60,
+      "tasks": 60,
+      "failed_runs": 0,
+      "handler_time": {
+        "mean_ms": 12.1,
+        "p50_ms": 11.3,
+        "p95_ms": 21.6,
+        "max_ms": 28.9
+      },
+      "tasks_per_worker": {
+        "worker-b": 32,
+        "worker-a": 28
+      },
+      "dispatch_latency": {
+        "mean_ms": 69.1,
+        "p50_ms": 71.3,
+        "p95_ms": 115.6,
+        "max_ms": 122.1
+      }
+    }
+  },
+  "crash_recovery": [
+    {
+      "trial": 1,
+      "killed": "worker-b",
+      "first_attempt_status": "lease_expired",
+      "lease_expiry_after_last_heartbeat_s": 10.0,
+      "detected_after_lease_expiry_s": 0.977,
+      "reassigned_after_last_heartbeat_s": 11.631,
+      "reassigned_to": "worker-a"
+    },
+    {
+      "trial": 2,
+      "killed": "worker-b",
+      "first_attempt_status": "lease_expired",
+      "lease_expiry_after_last_heartbeat_s": 10.0,
+      "detected_after_lease_expiry_s": 0.246,
+      "reassigned_after_last_heartbeat_s": 10.904,
+      "reassigned_to": "worker-a"
+    },
+    {
+      "trial": 3,
+      "killed": "worker-b",
+      "first_attempt_status": "lease_expired",
+      "lease_expiry_after_last_heartbeat_s": 10.0,
+      "detected_after_lease_expiry_s": 0.291,
+      "reassigned_after_last_heartbeat_s": 11.44,
+      "reassigned_to": "worker-a"
+    }
+  ]
+}

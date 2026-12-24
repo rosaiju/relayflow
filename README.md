@@ -364,8 +364,10 @@ claim/cancel deadlock, which is now fixed (see [docs/spec-review.md](docs/spec-r
 - Timeouts and cancellation are cooperative, because Python threads cannot be killed.
   A handler that ignores its context keeps its worker slot until it returns, and the
   scheduler's timeout backstop re-queues the task.
-- Workers poll for new tasks (0.5 s by default) instead of using LISTEN/NOTIFY.
-  Throughput is limited by PostgreSQL transactions; see the measured numbers in
+- Idle workers are woken by PostgreSQL LISTEN/NOTIFY: a ready task was picked up after 23 to
+  24 ms on average instead of 255 to 293 ms with polling alone (one laptop, 2026-12-23).
+  Notifications are only hints and can be lost, so workers also poll every 0.5 s by default.
+  They do not raise throughput, which is limited by PostgreSQL transactions; see the measured numbers in
   [BENCHMARKS.md](BENCHMARKS.md).
 - No authentication, authorization or multi-tenancy. It runs on localhost only and is
   not hardened for hosting. Inputs are bounded (64 KiB run input, 20 000-character

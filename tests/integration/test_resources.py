@@ -138,6 +138,10 @@ def test_two_workers_cannot_hold_one_resource(engine: Engine, settings: Settings
     # connection used to go back to the pool still holding it).
     with engine.connect() as conn:
         left = conn.execute(
-            text("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory'")
+            text(
+                # Advisory locks are per database; other databases may be in use by other tests.
+                "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND database = "
+                "(SELECT oid FROM pg_database WHERE datname = current_database())"
+            )
         ).scalar_one()
     assert left == 0

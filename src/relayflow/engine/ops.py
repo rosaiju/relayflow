@@ -49,6 +49,10 @@ MAX_OUTPUT_BYTES = 64 * 1024
 MAX_ERROR_CHARS = 2000
 MAX_DEMO_DELAY_SECONDS = 30
 
+# Spec 6.11: every transaction that makes a task `queued` notifies this channel, so idle
+# workers look for work at once. Delivered by PostgreSQL only if the transaction commits.
+READY_CHANNEL = "relayflow_task_ready"
+
 
 # --------------------------------------------------------------------------- results
 
@@ -90,6 +94,15 @@ CompletionHook = Callable[[Connection, RowMapping, RowMapping, RowMapping], None
 class HeartbeatResult:
     owned: bool
     cancel_requested: bool
+
+
+@dataclass(frozen=True)
+class ClaimResult:
+    """`task` is None if nothing was claimable; then `next_due_in` is the time in seconds
+    until the next retry this worker could claim becomes available (None: there is none)."""
+
+    task: ClaimedTask | None
+    next_due_in: float | None = None
 
 
 @dataclass(frozen=True)
@@ -170,12 +183,14 @@ def _lock_task(conn: Connection, task_id: UUID) -> RowMapping:
 def _set_task_status(
     conn: Connection, task: RowMapping, new: TaskStatus, extra_sql: str = "", **params: Any
 ) -> None:
-    """Guarded task update: only applies if the task is still in its observed state."""
+    """Guarded task update: only applies if the task is still in its observed state.
+    Every transition to `queued` goes through here and notifies idle workers (6.11)."""
     old = TaskStatus(task["status"])
     assert_task_transition(old, new)
     sets = "status = :new, updated_at = now()" + (", " + extra_sql if extra_sql else "")
+    notify = f" RETURNING pg_notify('{READY_CHANNEL}', '')" if new == TaskStatus.QUEUED else ""
     result = conn.execute(
-        text(f"UPDATE tasks SET {sets} WHERE id = :id AND status = :old"),
+        text(f"UPDATE tasks SET {sets} WHERE id = :id AND status = :old{notify}"),
         {"new": new.value, "old": old.value, "id": task["id"], **params},
     )
     if result.rowcount != 1:  # cannot happen while we hold the run lock; fail loudly if it does
@@ -498,6 +513,8 @@ def submit_run(
                     "ready": ready,
                 },
             )
+        # A valid definition is acyclic, so at least one task was inserted as `queued`.
+        conn.execute(text("SELECT pg_notify(:channel, '')"), {"channel": READY_CHANNEL})
         _event(
             conn,
             run_id,
@@ -521,6 +538,28 @@ def claim_task(
     prefer_group: str | None = None,
     group_hold_seconds: float = 0.0,
 ) -> ClaimedTask | None:
+    """`claim_next` for callers that only want the task."""
+    return claim_next(
+        engine,
+        worker_id=worker_id,
+        lease_seconds=lease_seconds,
+        task_types=task_types,
+        resources=resources,
+        prefer_group=prefer_group,
+        group_hold_seconds=group_hold_seconds,
+    ).task
+
+
+def claim_next(
+    engine: Engine,
+    *,
+    worker_id: str,
+    lease_seconds: float,
+    task_types: Collection[str] | None = None,
+    resources: Collection[str] = (),
+    prefer_group: str | None = None,
+    group_hold_seconds: float = 0.0,
+) -> ClaimResult:
     """T4: atomically claim one ready task (SKIP LOCKED) and create its attempt.
 
     `task_types` restricts the claim to types the caller can execute (spec 7.1);
@@ -570,7 +609,18 @@ def claim_task(
             .first()
         )
         if task is None:
-            return None
+            # Same transaction, same now(): a retry is either claimable above or counted here.
+            due = conn.execute(
+                text(
+                    "SELECT EXTRACT(EPOCH FROM min(t.available_at) - now()) "
+                    "FROM tasks t JOIN runs r ON r.id = t.run_id WHERE "
+                    + claimable.format(a="t")
+                    + "AND t.available_at > now() "
+                    "AND r.status = 'running' AND r.cancel_requested_at IS NULL"
+                ),
+                params,
+            ).scalar()
+            return ClaimResult(None, None if due is None else float(due))
         attempt_id, token = uuid.uuid4(), uuid.uuid4()
         attempt_number = task["attempt_count"] + 1
         conn.execute(
@@ -617,18 +667,20 @@ def claim_task(
             worker_id=worker_id,
             data=data,
         )
-        return ClaimedTask(
-            attempt_id=attempt_id,
-            lease_token=token,
-            task_id=task["id"],
-            run_id=task["run_id"],
-            task_key=task["task_key"],
-            task_type=task["task_type"],
-            input=task["input"],
-            attempt_number=attempt_number,
-            timeout_seconds=float(task["timeout_seconds"]),
-            resource=task["resource"],
-            group=task["affinity_group"],
+        return ClaimResult(
+            ClaimedTask(
+                attempt_id=attempt_id,
+                lease_token=token,
+                task_id=task["id"],
+                run_id=task["run_id"],
+                task_key=task["task_key"],
+                task_type=task["task_type"],
+                input=task["input"],
+                attempt_number=attempt_number,
+                timeout_seconds=float(task["timeout_seconds"]),
+                resource=task["resource"],
+                group=task["affinity_group"],
+            )
         )
 
 

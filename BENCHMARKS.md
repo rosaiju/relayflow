@@ -2,9 +2,56 @@
 
 These are real measurements from one laptop, taken once. They describe this
 educational engine on this machine. They are not capacity claims and say nothing about
-production scale. Raw output: `bench-results/2026-10-01T193709Z.json`.
+production scale. Raw output: `bench-results/`.
 
-## Environment
+## LISTEN/NOTIFY, before and after (2026-12-23)
+
+Workers used to notice new work only when they polled. Since spec 1.5 PostgreSQL wakes them
+(`LISTEN/NOTIFY`), and polling is the fallback. Same laptop, same script
+(`scripts/bench.py`), same settings, poll interval unchanged at 0.5 s. *Before* is `main` at
+`112088c`, *after* is `de136ba`; each ran twice, in the order before, before, after, after,
+from its own source tree and image.
+
+**Dispatch latency** (one run every 0.2 s, 60 runs; ready → claimed):
+
+| | mean | p50 | p95 | max |
+|---|---|---|---|---|
+| before, run 1 | 255.4 ms | 261.1 ms | 477.7 ms | 497.6 ms |
+| before, run 2 | 292.6 ms | 283.6 ms | 511.1 ms | 549.5 ms |
+| **after**, run 1 | **23.2 ms** | 21.1 ms | 34.2 ms | 35.3 ms |
+| **after**, run 2 | **24.1 ms** | 21.8 ms | 34.7 ms | 67.3 ms |
+
+With the poll interval at 0.1 s the mean was 61.3 and 69.1 ms before, 20.9 and 26.8 ms after.
+
+**Throughput** (tasks/s, prequeued). No improvement was expected, because busy workers do not
+wait for notifications, and none was found:
+
+| | before, runs 1 / 2 | after, runs 1 / 2 |
+|---|---|---|
+| no-op, 1 worker × 4 slots | 94.4 / 70.3 | 73.1 / 76.6 |
+| no-op, 2 workers × 4 slots | 157.8 / 176.7 | 125.0 / 127.9 |
+| 0.25 s sleep, 2 workers × 4 slots | 26.1 / 26.6 | 26.4 / 26.6 |
+
+The two-worker no-op row looks like a loss, but both *after* runs came last. That scenario was
+therefore repeated with the builds alternating (before, after, after, before, after, before,
+before, after; two batches each): **before 131.9 tasks/s on average (108.9 to 147.4), after 127.4
+(105.8 to 143.7)**. The difference is smaller than the spread, so these measurements show
+neither a gain nor a loss.
+
+**Crash recovery** (last heartbeat → reassigned) stays at the lease plus about 1 to 2 s:
+10.90 to 11.63 s before, 10.59 to 11.96 s after (6 trials each).
+
+Conditions, which are worse than for the October numbers below: the laptop ran **on battery**
+(31 % falling to 10 %, "Balanced" plan, energy saver off) and unrelated containers of other
+projects were running. That is why throughput is lower than in October for both builds; do not
+compare the two dates. One further *after* run stopped in `docker compose up` before measuring
+anything and was repeated; the cause was not found. Raw output: `2026-12-23T172503Z.json` and
+`T174625Z` (before), `T175004Z` and `T175420Z` (after), `2026-12-23-throughput-ab.json`.
+
+The rest of this page is the original measurement of 2026-10-01, with polling only
+(`2026-10-01T193709Z.json`).
+
+## Environment (2026-10-01)
 
 | | |
 |---|---|
@@ -68,7 +115,7 @@ report transactions, plus polling gaps between a slot freeing and the next claim
 
 Latency is mostly the idle polling wait: on average about half the poll interval,
 bounded by the full interval. Faster polling cuts latency but sends more idle queries.
-LISTEN/NOTIFY would remove most of this delay; it is not implemented in v1.
+LISTEN/NOTIFY has since removed most of this delay (see the top of this page).
 
 ### Worker-crash recovery (lease 10 s, heartbeat 3 s, scheduler 1 s)
 

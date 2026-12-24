@@ -1,0 +1,65 @@
+{
+ "date": "2026-12-23",
+ "scenario": "throughput_noop_2x4 (500 prequeued no-op runs, 2 workers x 4 slots), old and new build alternating; stack recreated before each entry, two batches per entry",
+ "unit": "tasks/s",
+ "before_commit": "112088c",
+ "after_commit": "de136ba",
+ "order": [
+  [
+   "before",
+   [
+    128.6,
+    108.9
+   ]
+  ],
+  [
+   "after",
+   [
+    105.8,
+    123.2
+   ]
+  ],
+  [
+   "after",
+   [
+    117.5,
+    122.2
+   ]
+  ],
+  [
+   "before",
+   [
+    124.6,
+    127.4
+   ]
+  ],
+  [
+   "after",
+   [
+    135.0,
+    131.8
+   ]
+  ],
+  [
+   "before",
+   [
+    147.4,
+    143.4
+   ]
+  ],
+  [
+   "before",
+   [
+    144.8,
+    130.2
+   ]
+  ],
+  [
+   "after",
+   [
+    143.7,
+    140.1
+   ]
+  ]
+ ]
+}
