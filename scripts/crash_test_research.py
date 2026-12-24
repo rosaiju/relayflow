@@ -441,6 +441,7 @@ def main() -> int:
     spec_file.write_text(json.dumps(spec), encoding="utf-8")
 
     stamp = time.strftime("%Y%m%dt%H%M%S", time.gmtime())
+    log(f"databases: relayflow_crash_{stamp}_*")  # known even if no report gets written
     report: dict[str, Any] = {
         "date": time.strftime("%Y-%m-%d", time.gmtime()),
         "stamp": stamp,
