@@ -11,12 +11,15 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import logging
 import os
 import signal
 import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
+
+log = logging.getLogger("relayflow.bench.procs")
 
 MARKER = "RELAYFLOW_BRIDGE_OWNER"
 _PROC = Path("/proc")
@@ -57,7 +60,8 @@ def start_time(pid: int) -> str:
 
 
 def alive(pid: int) -> bool:
-    """Running; a zombie has already released its memory and GPU."""
+    """Still running. A zombie counts as gone. Says nothing about the process's GPU memory:
+    when the driver frees it is neither checked nor measured."""
     fields = _stat(pid)
     return bool(fields) and fields[0] not in ("Z", "X")
 
@@ -98,25 +102,31 @@ def marked(work_dir: Path) -> dict[int, Marker]:
     return found
 
 
-def kill_and_wait(pids: list[int], timeout: float = 30.0) -> None:
-    """SIGKILL, then wait until they are gone: only then is their GPU memory released."""
+def kill_and_wait(pids: list[int], timeout: float = 30.0) -> list[int]:
+    """SIGKILL, then wait until they are gone or the timeout passes. Returns (and logs) those
+    still alive then: empty means all are gone, not that their GPU memory is free already."""
     for pid in pids:
         with contextlib.suppress(OSError):
             os.kill(pid, getattr(signal, "SIGKILL", signal.SIGTERM))
     deadline = time.monotonic() + timeout
     while any(alive(p) for p in pids) and time.monotonic() < deadline:
         time.sleep(0.05)
+    survivors = [p for p in pids if alive(p)]
+    if survivors:
+        log.warning("still alive %.1f s after SIGKILL: %s", timeout, survivors)
+    return survivors
 
 
 def kill_bridge(work_dir: Path, bridge_id: str) -> list[int]:
-    """Stop whatever is left of one bridge."""
+    """Stop whatever is left of one bridge. Returns only the processes that are gone."""
     pids = sorted(p for p, m in marked(work_dir).items() if m.bridge_id == bridge_id)
-    kill_and_wait(pids)
-    return pids
+    survivors = kill_and_wait(pids)
+    return [p for p in pids if p not in survivors]
 
 
 def reap_orphans(work_dir: Path) -> list[int]:
-    """Stop processes whose worker no longer exists (it was killed and could not)."""
+    """Stop processes whose worker no longer exists (it was killed and could not). Returns
+    only those that are gone; a survivor is found again by the next call."""
     pids = sorted(p for p, m in marked(work_dir).items() if not m.owner_alive())
-    kill_and_wait(pids)
-    return pids
+    survivors = kill_and_wait(pids)
+    return [p for p in pids if p not in survivors]

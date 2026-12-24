@@ -12,6 +12,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Iterator
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -125,6 +126,30 @@ def test_a_live_workers_processes_are_never_reaped(
     assert procs.reap_orphans(tmp_path / "another-work-dir") == []  # not this deployment's
     assert procs.alive(v.server)
     assert procs.reap_orphans(env.work) == [v.server]
+
+
+def test_a_process_that_survives_the_kill_is_not_reported_as_stopped(
+    env: FakeResearch,
+    victims: list[Victim],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A process stuck in the kernel can outlive SIGKILL and the timeout. Simulated: signals
+    to the model server are dropped, while the bridge dies normally."""
+    v = Victim(env, "idle")
+    victims.append(v)
+    os.kill(v.bridge, signal.SIGSTOP)  # it must not clean up by itself
+    v.kill()
+    bridge_id = procs.marked(env.work)[v.server].bridge_id
+    real_kill = os.kill
+    with monkeypatch.context() as m:
+        m.setattr(os, "kill", lambda pid, sig: None if pid == v.server else real_kill(pid, sig))
+        m.setattr(procs, "kill_and_wait", partial(procs.kill_and_wait, timeout=0.5))
+        assert procs.reap_orphans(env.work) == [v.bridge]
+        assert procs.alive(v.server)
+        assert f"still alive 0.5 s after SIGKILL: [{v.server}]" in caplog.text
+        assert procs.kill_bridge(env.work, bridge_id) == []
+    assert procs.reap_orphans(env.work) == [v.server]  # found again, and gone this time
 
 
 def test_bridge_killed_alone_leaves_no_server(env: FakeResearch) -> None:
