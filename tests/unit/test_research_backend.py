@@ -203,7 +203,7 @@ def test_scorer_judges_with_the_gpu_free(
     assert scores["q4"]["status"] == "INFRASTRUCTURE_FAILURE"
     assert scores["q3"]["detail"]["judge_saw_free_gpu"]  # the model was unloaded first
     assert host._backend is None and not b.alive()
-    assert (research_env.work / str(c.run_id) / "score" / "judge.jsonl").exists()
+    assert (research_env.work / str(c.run_id) / "score-1" / "judge.jsonl").exists()
 
 
 def test_scorer_refuses_worker_without_the_gpu(

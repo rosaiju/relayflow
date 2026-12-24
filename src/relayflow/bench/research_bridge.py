@@ -11,6 +11,10 @@ Protocol: one JSON request per line on stdin, one JSON reply per line on the ori
 stdout (fd 1 is then pointed at stderr, so the research code's prints go to the log).
 Reply: {"ok": true, "result": ...} or {"ok": false, "kind": "...", "error": "..."}.
 
+If stdin closes without an "exit" request the worker is gone (it was killed): the bridge
+kills everything it started and itself at once, even in the middle of a question, so that
+no llama-server keeps the GPU.
+
 Operations (all through the research modules' own functions):
   hello                  file hashes and the llama-server build, for the record
   items                  [{item_id, benchmark}] of the frozen question subset
@@ -32,12 +36,16 @@ Operations (all through the research modules' own functions):
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import importlib
 import json
 import os
+import queue
+import signal
 import subprocess
 import sys
+import threading
 import traceback
 from pathlib import Path
 from typing import Any
@@ -202,6 +210,41 @@ class Bridge:
         return rows
 
 
+def descendants(root: int) -> list[int]:
+    """Pids of every process below `root`, from /proc (empty where there is none)."""
+    children: dict[int, list[int]] = {}
+    for stat in Path("/proc").glob("[0-9]*/stat"):
+        try:
+            fields = stat.read_text().rpartition(")")[2].split()
+        except OSError:
+            continue
+        children.setdefault(int(fields[1]), []).append(int(stat.parent.name))
+    found, todo = [], [root]
+    while todo:
+        for pid in children.get(todo.pop(), []):
+            found.append(pid)
+            todo.append(pid)
+    return found
+
+
+def die_with_children() -> None:
+    if sys.platform == "win32":
+        os._exit(1)
+    for pid in descendants(os.getpid()):  # also those outside this process group
+        with contextlib.suppress(OSError):
+            os.kill(pid, signal.SIGKILL)
+    if os.getpgrp() == os.getpid():
+        os.killpg(os.getpid(), signal.SIGKILL)
+    os._exit(1)
+
+
+def read_requests(requests: queue.Queue[str]) -> None:
+    for line in sys.stdin:
+        if line.strip():
+            requests.put(line)
+    die_with_children()
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--code-dir", required=True, type=Path)
@@ -215,6 +258,8 @@ def main() -> int:
         proto.write(json.dumps(msg, ensure_ascii=False, default=str) + "\n")
         proto.flush()
 
+    requests: queue.Queue[str] = queue.Queue()
+    threading.Thread(target=read_requests, args=(requests,), daemon=True).start()
     try:
         bridge = Bridge(args.code_dir, args.port)
     except Exception as e:
@@ -223,10 +268,8 @@ def main() -> int:
         )
         return 1
     reply({"ok": True, "result": "ready"})
-    for line in sys.stdin:
-        if not line.strip():
-            continue
-        req = json.loads(line)
+    while True:
+        req = json.loads(requests.get())
         op = req.get("op")
         if op == "exit":
             bridge.op_unload({})
@@ -248,8 +291,6 @@ def main() -> int:
                     "traceback": traceback.format_exc()[-4000:],
                 }
             )
-    bridge.op_unload({})
-    return 0
 
 
 if __name__ == "__main__":

@@ -30,4 +30,10 @@ def spec(model: str) -> dict:
 
 
 def gpu1_busy_by_others() -> list[str]:
+    """A fake llama-server that is still running holds the "GPU", like a real orphan."""
+    pid_file = ROOT / "server.pid"
+    if pid_file.exists():
+        stat = Path(f"/proc/{pid_file.read_text()}/stat")
+        if stat.exists() and stat.read_text().rpartition(")")[2].split()[0] != "Z":
+            return [f"{pid_file.read_text()}, fake llama-server"]
     return json.loads(os.environ.get("FAKE_GPU_OTHERS", "[]"))

@@ -33,13 +33,14 @@ import os
 import queue
 import signal
 import subprocess
+import sys
 import threading
 import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import IO, Any
 
-from relayflow.bench import backends
+from relayflow.bench import backends, procs
 from relayflow.bench.backends import BackendBroken, LoadInfo, backend
 from relayflow.bench.data import Item
 from relayflow.bench.scorers import scorer
@@ -76,10 +77,16 @@ def _stamp() -> str:
 
 
 class BridgeClient:
-    """One bridge process (and the llama-server it starts) in its own process group."""
+    """One bridge process (and the llama-server it starts) in its own process group.
+
+    If this worker is hard-killed, the bridge sees its stdin close and kills itself and
+    everything it started. If both are killed, the next bridge of this deployment stops what
+    is left before it starts (`orphans_reaped`), so no orphan keeps the GPU."""
 
     def __init__(self, port: int, log_path: Path, settings: Settings | None = None) -> None:
-        python, code_dir, _ = research_config(settings)
+        python, code_dir, self._work = research_config(settings)
+        self.orphans_reaped = procs.reap_orphans(self._work)
+        self._marker = procs.new_marker(self._work)
         log_path.parent.mkdir(parents=True, exist_ok=True)
         self._log: IO[bytes] = log_path.open("ab")
         self.proc = subprocess.Popen(
@@ -88,6 +95,7 @@ class BridgeClient:
             stdout=subprocess.PIPE,
             stderr=self._log,
             cwd="/tmp",
+            env={**os.environ, procs.MARKER: str(self._marker)},
             start_new_session=True,  # killpg ends the bridge and its llama-server together
         )
         self._replies: queue.Queue[dict[str, Any] | None] = queue.Queue()
@@ -124,6 +132,7 @@ class BridgeClient:
                 continue
             if msg is None:
                 code = self.proc.wait(timeout=30)
+                self.kill()  # it may have left its llama-server behind
                 raise BridgeFailed(f"research bridge exited with code {code}")
             return msg
 
@@ -159,9 +168,15 @@ class BridgeClient:
 
     def kill(self) -> None:
         if self.proc.poll() is None:
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(self.proc.pid, signal.SIGKILL)
+            if sys.platform == "win32":
+                self.proc.kill()
+            else:
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(self.proc.pid, signal.SIGKILL)
             self.proc.wait(timeout=30)
+        # Also when the bridge was already gone (its group id must not be used then: the pid
+        # may have been reused), and for a child that left the process group.
+        procs.kill_bridge(self._work, self._marker.bridge_id)
         if not self._log.closed:
             self._log.close()
 
@@ -196,7 +211,12 @@ class ResearchBackend:
             verify_gguf=bool(self.options.get("verify_gguf", True)),
         )
         self.model = model
-        detail = {"work_dir": str(out), "research": hello, "server": loaded}
+        detail = {
+            "work_dir": str(out),
+            "research": hello,
+            "server": loaded,
+            "orphans_reaped": self.client.orphans_reaped,
+        }
         return LoadInfo(model=model, seconds=round(time.monotonic() - t0, 2), detail=detail)
 
     def generate(self, ctx: TaskContext, item: Item, *, seed: int) -> dict[str, Any]:
@@ -243,7 +263,8 @@ def research_scorer(
     records: dict[str, list[dict[str, Any]]] = {}
     for r in results:
         records.setdefault(r["model"], []).append(r["raw"])
-    out = work / str(ctx.run_id) / "score"
+    # One directory per attempt: a killed attempt may leave a half-written judge file.
+    out = work / str(ctx.run_id) / f"score-{ctx.attempt_number}"
     port = int(options.get("port", DEFAULT_PORT))
     host = backends.host_for(gpu)
     with host.exclusive(ctx):  # judges need the GPU: unload the model, keep it free

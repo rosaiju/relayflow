@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import time
@@ -15,6 +16,7 @@ import panel_common as P
 class FakeServer:
     def __init__(self, model: str) -> None:
         self.n_ctx = P.spec(model)["n_ctx"]
+        time.sleep(float(os.environ.get("FAKE_LOAD_SECONDS", "0")))
         self.proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(3600)"])
         Path(P.ROOT / "server.pid").write_text(str(self.proc.pid))
         Path(P.ROOT / "gpu_in_use").write_text(model)  # removed again by stop()

@@ -101,11 +101,11 @@ once, retries when a process dies, and progress. Configure it on the worker with
 `RELAYFLOW_TASK_MODULES=relayflow.bench.research` and `RELAYFLOW_RESEARCH_PYTHON`,
 `RELAYFLOW_RESEARCH_CODE_DIR`, `RELAYFLOW_RESEARCH_WORK_DIR`; questions are chosen with
 `scripts/research_items.py` (ids only). One real model has been run so far: see
-[Real model run](#real-model-run) below and [STATUS.md](STATUS.md).
+[Real model run](#real-model-run) and the crash test after it, and [STATUS.md](STATUS.md).
 
 ### Real model run
 
-RelayFlow has run a real model once, as a small check. On 2026-12-09 it ran the open-weight
+The first real-model run was a small check. On 2026-12-09 RelayFlow ran the open-weight
 model Ornith-1.5-35B-A3B with llama.cpp on one GPU, through the research backend, on 30
 questions from the research project's benchmark panel. The research project's frozen settings
 were used unchanged. The research project's own runner had answered and scored the same 30
@@ -124,14 +124,57 @@ gave the same answers in about the same time.
 
 Limits:
 - It was a small check: one model, 30 questions, one run.
-- Nothing crashed during it, so recovery from a crash has not been tested with a real model.
-  The crash test below (21 crashes) used the fake model.
+- Nothing crashed during it. Crashes with this model were tested later (next section).
 - Some of Ornith's answers are graded by LLM judges. gpt-oss-20b was one of these judges: it
   graded answers and was not itself a model being benchmarked. As a judge it gave the same
-  verdicts as in the research run on 9/9 answers, but its reasoning text differed on 8/9. The
-  cause is unknown.
+  verdicts as in the research run on 9/9 answers, but its reasoning text differed on 8/9. That
+  text also changes between two uninterrupted RelayFlow runs; why is unknown.
 - The settings that differed from the research run, and what is still untested, are in
   [STATUS.md](STATUS.md).
+
+### Crash test results (real model)
+
+On 2026-12-23 the same 30 questions ran again on the same GPU: once without interruption (the
+baseline), then three times while `scripts/crash_test_research.py` hard-killed the worker, its
+bridge and llama-server, or the scheduler, including once per trial while the answers were being
+scored. PostgreSQL was never stopped.
+
+| | baseline | seed 1 | seed 2 | seed 3 |
+|---|---|---|---|---|
+| run status | succeeded | succeeded | succeeded | succeeded |
+| crashes injected | 0 | 6 | 6 | 6 |
+| kill_worker | - | 2 | 2 | 2 |
+| kill_worker_and_bridge | - | 1 | 1 | 1 |
+| kill_worker_tree | - | 1 | 1 | 1 |
+| kill_scheduler | - | 1 | 1 | 1 |
+| kill_scoring | - | 1 | 1 | 1 |
+| stored results / distinct / expected | 30 / 30 / 30 | 30 / 30 / 30 | 30 / 30 / 30 | 30 / 30 / 30 |
+| duplicate results | 0 | 0 | 0 | 0 |
+| missing results | 0 | 0 | 0 | 0 |
+| answers identical to the baseline | reference | 30/30 | 30/30 | 30/30 |
+| scores identical to the baseline | reference | 30/30 | 30/30 | 30/30 |
+| attempts lost to crashes | 0 | 5 | 5 | 5 |
+| steps redone (questions + scoring) | 0 | 4 + 1 | 4 + 1 | 4 + 1 |
+| GPU-worker seconds lost in those attempts | 0 | 453.4 | 491.1 | 447.4 |
+| other failed attempts | 0 | 0 | 0 | 0 |
+| model loads | 1 | 5 | 5 | 5 |
+| seconds per model load | 52.4 | 53.5, 54.1, 53.5, 53.5, 53.3 | 53.7, 52.4, 52.4, 53.6, 53.4 | 53.5, 53.6, 53.6, 54.0, 52.3 |
+| orphans stopped by the next load | 0 | 1 | 1 | 1 |
+| manual retries | 0 | 0 | 0 | 0 |
+| total time (s) | 2165.1 | 2800.3 | 2841.9 | 2800.6 |
+| time added vs baseline (s) | - | 635.2 | 676.8 | 635.5 |
+| processes left running | 0 | 0 | 0 | 0 |
+| GPU memory before / after (MiB, RTX 4500 Ada) | 14 / 14 | 14 / 14 | 14 / 14 | 14 / 14 |
+| invariant violations | 0 | 0 | 0 | 0 |
+
+In plain words: after 18 crashes no answer was lost, stored twice or changed, and every score was
+the same. Each trial redid 4 questions and the scoring, and took 635 to 677 s longer than the
+baseline's 2165 s. No manual retry was needed.
+
+One thing did differ: the reasoning text of the judge gpt-oss-20b. It also differs between
+uninterrupted runs, and its verdicts never changed. That, the crash log and the limits (one model,
+no reboot, no crash during a model load) are in
+[benchmarks/crash_results.md](benchmarks/crash_results.md), part B.
 
 ### Crash test results (fake model, not a real one)
 
@@ -141,8 +184,7 @@ moments: the GPU worker, the scoring worker, the scheduler, or everything at onc
 including PostgreSQL (a simulated reboot). The table below is copied unchanged from
 [benchmarks/crash_results.md](benchmarks/crash_results.md), measured 2026-11-19 (UTC)
 on Windows 11 with PostgreSQL 17. **Every trial used the fake model** (2 fake models x
-10 synthetic questions, real processes). The one [real model run](#real-model-run) so far
-had no crashes, so crash recovery has not been tested with a real model.
+10 synthetic questions, real processes). The real-model results are in the section above.
 
 | | baseline | seed 1 | seed 2 | seed 3 |
 |---|---|---|---|---|
@@ -176,12 +218,8 @@ baseline. These are seconds of the fake model on a laptop, not GPU-hours.
 In seed 2 one step was hit by enough crashes to use up its 3 attempts: a lost worker
 counts as an attempt. The run ended `failed`, the harness retried it (only that step
 and scoring re-ran), and the final results still matched the baseline. The record's
-limitations still apply: the GPU time a crash costs is unmeasured (TODO), whether llama.cpp
-with a fixed seed gives identical text after a crash is unmeasured (TODO), and a process kill
-is not a power cut. The real model run is related evidence, not a crash test: with the same
-seeds, Ornith repeated the research run's answers exactly in a new llama.cpp server process
-(30/30), but the reasoning text of gpt-oss-20b, used as a judge grading those answers (not
-benchmarked itself), did not repeat (8/9 differed).
+limitations still apply: these times say nothing about a GPU, and a process kill is not a
+power cut.
 
 ## Architecture
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from pathlib import Path
 
 import panel_common as P
@@ -19,6 +20,7 @@ def import_stage2b(out: Path) -> None:
 
 def run(out: Path) -> int:
     items = {i["item_id"]: i for i in P.subset_items()}
+    time.sleep(float(os.environ.get("FAKE_JUDGE_SECONDS", "0")))
     n = 0
     with (out / "judge.jsonl").open("a") as f:
         for model, rs in answers(out).items():
