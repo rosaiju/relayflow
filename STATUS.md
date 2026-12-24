@@ -32,7 +32,7 @@ Full table and crash log: `benchmarks/crash_results.md`, part B.
 |---|---|
 | `crash_test_research.py --fake`, seeds 1-3, with the final crash order; one Linux container per seed, each with its own baseline | every trial: 6 crashes, 10/10 results, answers and scores identical to the baseline, no process left |
 | ruff, mypy --strict, data guard (Linux) | pass |
-| pytest, Linux containers, PostgreSQL 17 | 254 passed, 2 skipped (stack tests, opt-in) |
+| pytest, Linux containers, PostgreSQL 17 | 255 passed, 2 skipped (stack tests, opt-in) |
 | pytest, Windows 11 (earlier the same day) | 237 passed, 19 skipped (17 research tests that need Linux, 2 stack tests) |
 
 **How it works:**
