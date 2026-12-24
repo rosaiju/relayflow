@@ -169,11 +169,11 @@ Measured 2026-12-23 22:11 to 2026-12-24 01:08 UTC on the lab server (RTX 4500 Ad
 * **One difference from the baseline: the reasoning text of the judge gpt-oss-20b.** It was identical on 9/9 judged answers in seed 1, but on only 4/9 in seeds 2 and 3. Crashes are not needed to explain it: two uninterrupted runs (2026-12-09 and this baseline) also agree on only 4/9. Its verdicts were the same 9/9 every time. The text of the other judge, Qwen3.8-27B, was identical 9/9 in every run. The script does not compare judge text; this was checked separately from the stored judge files.
 * **Orphans:** a killed worker's bridge, and any llama-server it had running, were gone 0.06 to 0.16 s after `kill_worker` and `kill_scoring`. The 3 deliberate orphans were stopped by the next load.
 * **Process marker:** a separate probe read GPU 1 every 2 s. All 29 processes it saw there carried this test's marker, never more than one at a time, judges included.
-* **GPU memory can lag behind the process.** Once, the probe still read 20,614 MiB just after a killed llama-server counted as gone; the next reading, 3 s later, was 14 MiB. No load was affected, because the SHA-256 check comes before the GPU check.
+* **GPU memory release was not timed.** The script checks that a killed process is gone, not when its GPU memory is free. In one `kill_worker` crash the probe read 20,614 MiB in the same second as the kill, which does not show whether the process was still running then; its next logged reading, 3 s later, was 14 MiB. No attempt failed for any reason other than a crash, so no load or scoring attempt was refused because of a busy GPU.
 
 ### Limitations
 
 * One model, 30 questions, one GPU, one worker, three trials: single measurements, not averages.
 * Every crash before scoring hit while a question was being generated. None hit during a model load.
-* Not tested: a reboot or power cut, stopping PostgreSQL, killing only the bridge or only llama-server, several models in one run, and reloading without the SHA-256 check (`verify_gguf: false`), where the memory lag above could matter.
+* Not tested: a reboot or power cut, stopping PostgreSQL, killing only the bridge or only llama-server, several models in one run, and reloading without the SHA-256 check (`verify_gguf: false`), which leaves less time between a kill and the check that the GPU is free.
 * The research runner already resumes per question on its own, so *kept* is not a gain over that runner.
