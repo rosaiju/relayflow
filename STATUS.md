@@ -2,10 +2,9 @@
 
 _Last updated: 2026-12-23._ Read this first when resuming work.
 
-## Current work: crash test with a real model (branch `feat/real-model-crash-test`, from `feat/listen-notify`, not pushed)
+## Latest work: crash test with a real model (branch `feat/real-model-crash-test`)
 
-**Done on 2026-12-23 (UTC: until 2026-12-24 01:08).** Not merged and not pushed: that is the user's decision.
-`feat/listen-notify` was pushed and is open as PR #6 (CI passed). This branch is based on it.
+**Done on 2026-12-23 (UTC: until 2026-12-24 01:08).** It builds on LISTEN/NOTIFY (PR #6, merged).
 
 **Real model** (lab server, RTX 4500 Ada; Ornith-1.5-35B-A3B; the 30 questions, spec and
 `RELAYFLOW_*` settings of the 2026-12-09 run; a new database per trial on the existing PostgreSQL).
@@ -17,16 +16,15 @@ Full table and crash log: `benchmarks/crash_results.md`, part B.
 | baseline, 30 questions | 2165.1 s; answers and scores 30/30 identical to the 2026-12-09 run, 20/30 correct |
 | seeds 1-3, 18 crashes (15 while generating, 3 while scoring) | every trial: 30/30 results, no duplicates, none missing, answers and scores 30/30 identical to the baseline, 5 steps redone, 0 manual retries |
 | cost per trial | 453.4 / 491.1 / 447.4 GPU-worker seconds lost; 52.3 to 54.1 s per model load; 635.2 / 676.8 / 635.5 s longer than the baseline |
-| afterwards | no test process left, GPU 1 at 14 MiB, port 8191 free |
+| afterwards | no test process left, GPU 1 at 14 MiB |
 
 - **Difference from the baseline:** the reasoning text of the judge gpt-oss-20b was identical on
   only 4/9 judged answers in seeds 2 and 3 (9/9 in seed 1). Two uninterrupted runs also agree on
   only 4/9, so a crash is not needed for it. Verdicts were identical 9/9 in every run.
 - A model load took 52 to 54 s here and 93.7 s on 2026-12-09. The cause was not checked.
-- GPU memory was once still in use just after a killed llama-server counted as gone, and free at the
-  next reading 3 s later. It could matter for a reload that skips the SHA-256 check (not tested).
-- Still on the server: the test folder (repository, own environment, logs with model outputs) and
-  6 databases named `relayflow_crash_...`. The only Python environment created is in that folder.
+- Known limitation: the orphan cleanup waits until a killed process is gone, not until its GPU memory
+  is free, and that time was not measured. If the GPU still counts as busy, the load or the judging
+  is refused and uses up an attempt; this did not happen in the 18 crashes (`docs/correctness.md`, G45).
 
 **Synthetic harness, no GPU** (separate from the results above):
 
@@ -49,7 +47,7 @@ Full table and crash log: `benchmarks/crash_results.md`, part B.
 **Not tested with the real model:** a crash during a model load, a reboot or power cut, a
 PostgreSQL outage, killing only the bridge or only llama-server, more than one model per run.
 
-## Previous work: LISTEN/NOTIFY (branch `feat/listen-notify`, from `main` at `112088c`, open as PR #6)
+## Previous work: LISTEN/NOTIFY (branch `feat/listen-notify`), merged into `main` through PR #6
 
 Goal (user, 2026-12-23): replace idle polling with PostgreSQL `LISTEN/NOTIFY`, keep polling as
 the fallback, and measure the difference. Spec v1.5 (`docs/architecture.md` 6.11, 7.1).
@@ -82,29 +80,19 @@ on the lab GPU server (RTX 4500 Ada), calling the research code where it lives o
 settings and compare with the stored run. Spec v1.4 (`docs/architecture.md` section 12).
 
 **Lab server setup (2026-12-09):**
-- **PostgreSQL** for RelayFlow runs and tests: Docker Compose is not installed on the server,
-  so the user started only the `postgres` service with an equivalent `docker run` (container
-  `relayflow-postgres`, image `postgres:17-alpine`, volume `relayflow_pgdata`, the
-  `docker/postgres-init` scripts, 127.0.0.1:5433). It has no restart policy (Compose has
-  none either): **after a reboot, start it again with `sudo docker start relayflow-postgres`.**
-  The `lab` user cannot use Docker itself; these commands need the user's `sudo`.
-- **Driver deviation.** Before this work the server ran with a half-applied driver upgrade
-  (packages 595.112.07 since 2026-12-04, kernel module still 595.99.02; `nvidia-smi` failed).
-  The user rebooted the server on 2026-12-09. Checked afterwards: kernel 6.8.0-147-generic,
-  NVIDIA kernel module and `nvidia-smi` 595.112.07, GPU idle. The stored research run this
-  work compares against (2026-10-29) ran on the same kernel with NVIDIA **595.99.02**
-  (package history and that boot's kernel log). So every real-model result from this branch
-  uses a newer NVIDIA driver (595.112.07) than the reference run; other system packages
-  (e.g. libc6) were also upgraded on 2026-12-09. llama.cpp build, model files and frozen
-  settings are unchanged (below).
+- **PostgreSQL** 17 for RelayFlow runs and tests, in a container that listens on localhost only.
+- **Driver deviation.** Every real-model result from this branch uses a newer NVIDIA driver
+  (595.112.07) than the stored research run it is compared with (2026-10-29, **595.99.02**, same
+  kernel); other system packages were also upgraded in between. llama.cpp build, model files and
+  frozen settings are unchanged (below).
 
 **Checked on the lab server, no GPU used (2026-12-09):**
 
 | Check | Result |
 |---|---|
-| ruff, mypy --strict, full pytest before any change (Linux, PostgreSQL 17.12 in the `docker run` container) | pass; 221 passed, 2 skipped (stack tests, opt-in) |
+| ruff, mypy --strict, full pytest before any change (Linux, PostgreSQL 17.12) | pass; 221 passed, 2 skipped (stack tests, opt-in) |
 | Research frozen files vs their recorded SHA-256 (question subset, item file, Ornith chat template, copied harness modules, llama.cpp commit `fb4b2737a` = b11349) | all match |
-| SHA-256 of the Ornith GGUF and both judge GGUFs (gpt-oss-20b, Qwen3.8-27B) vs their recorded hashes | all match (checked before the reboot) |
+| SHA-256 of the Ornith GGUF and both judge GGUFs (gpt-oss-20b, Qwen3.8-27B) vs their recorded hashes | all match |
 | Bridge against the real harness: `hello`, `items` | imports run unchanged in the research Python 3.13; reported hashes equal the stored run's records; 250 items |
 | Adapter scoring of the stored 250 Ornith answers without judges vs the stored verdicts | identical for all 185 that need no judge (deterministic scorers, code sandbox, unscorable statuses); the 65 judged ones correctly `UNJUDGED` in this check |
 
